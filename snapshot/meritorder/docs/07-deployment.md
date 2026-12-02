@@ -128,12 +128,14 @@ line is used only with its profile on (and, for the compressor and ClickHouse, t
 git clone https://github.com/therick/meritorder && cd meritorder
 cp .env.example .env          # set MERITORDER_DEV_KEY; provider keys are optional (mock backends without them)
 docker compose up -d          # gateway + worker + Postgres + Redis on :8080, UI at /ui/
-docker compose exec gateway meritorder keys create --user you@example.com --role admin
+docker compose exec gateway meritorder accounts create you@example.com --role admin   # your console sign-in
+docker compose exec gateway meritorder keys create --user you@example.com --role admin       # a key for harnesses
 curl localhost:8080/v1/chat/completions -H "authorization: Bearer <that key>" -H "content-type: application/json" \
   -d '{"model": "auto", "messages": [{"role": "user", "content": "hello"}]}'
 ```
 
-Sign in to the console at http://localhost:8080/ui/ with that key (or `MERITORDER_DEV_KEY`). For the harnesses, install
+Sign in to the console at http://localhost:8080/ui/ with your email address and password, and invite others from the
+People page ([06](06-auth-and-spend.md#signing-in-to-the-console)). For the harnesses, install
 the CLI on your laptop (`uv tool install .` in the clone), then `meritorder use-key <key> --gateway http://localhost:8080`
 and `meritorder setup pi` or `setup claude-code`.
 
@@ -562,6 +564,7 @@ Where each secret lives:
 | Entra / Google / OIDC tokens | Not stored | Verified against the issuer's signing keys (and, for Google, the Workspace domain and a verified email), then exchanged for a short-lived `mo-` key |
 | `MERITORDER_FEATURE_KEY` (optional) | Environment, the same on every gateway and the worker | The key the learned router hashes words with. Unset, one is generated and kept in Postgres, where whoever can read the database can check guessed words against the stored hashes; set it to keep it out. Changing it makes recorded features and models unusable |
 | `MERITORDER_BATCH_KEY` | Environment (the same on every gateway and the worker) | Seals uploaded batch files while they wait to be submitted, and batch work held for GPUs ([02](02-request-flow.md#what-the-gateway-holds-and-for-how-long)). Any long random string (`openssl rand -base64 32`). Without it, a gateway on Postgres refuses uploads and sends no batch work to GPUs. To rotate it, move the old value to `MERITORDER_BATCH_KEY_PREVIOUS`: what it sealed is read for `batches.key_grace_days` (the retention period plus two days), then the old key can go. Changing it without that makes waiting uploads unreadable |
+| `MERITORDER_AUTH_KEY` (optional) | Environment, the same on every gateway | Seals the authenticator secrets of people with two-factor sign-in ([06](06-auth-and-spend.md#two-factor-sign-in)). Any long random string. Without it they're stored as they are; passwords stay hashed, so the database alone still doesn't sign anyone in. Changing it leaves existing two-factor users needing a recovery code or an admin's reset |
 | `MERITORDER_RESPONSES_KEY`, `MERITORDER_RESPONSES_OLD_KEYS` | Environment or a mounted file (`response_store.key_file`), the same on every gateway and the worker | Seals what teams in the Responses API's stored mode keep ([04](04-caching-and-sessions.md#stateful-apis)). Any long random string. Without it, a gateway on Postgres refuses requests that would be stored (503). To rotate, move the old key to `MERITORDER_RESPONSES_OLD_KEYS` (comma-separated) and set the new one; the worker seals everything again, and Config → Teams says when the old key is no longer needed. Dropping a key that still seals something makes that unreadable |
 
 `MemoryState` (no `MERITORDER_REDIS_URL`) is for development, tests and a single gateway: it never evicts
@@ -907,6 +910,24 @@ These are the rules the repo follows:
 | **Dependencies** | A small set: FastAPI, uvicorn, httpx, pydantic, PyYAML, redis, asyncpg, PyJWT + cryptography, botocore; optional extras for google-auth, azure-identity, OpenTelemetry, pyzmq + msgpack (`kv-events`, for the controller to follow vLLM's KV-cache events; in the image), and pyarrow (`parquet`, for `meritorder export --format parquet` and for reading Parquet bill exports (`aws_cur`, `azure_export`); not in the image, which reads gzipped CSV exports), and llmlingua (`compressor`, which brings torch and transformers; only in the `-compressor` image). ClickHouse, when set up, is reached over its HTTP interface with httpx: no driver. SkyPilot (~150 packages) lives only in the controller's `-gpu` image, in its own environment (the compose stack also builds it into the local image, for GPU prices). The Kubernetes provisioner uses httpx, not a Kubernetes client library. Adding a dependency needs a written justification in the PR. |
 | **Lockfile** | `uv.lock` with hashes. `exclude-newer` in `pyproject.toml` is a fixed cutoff date, set a few days back and bumped deliberately, so a new release isn't used until it has been out that long: the window in which most malicious releases are caught and pulled. |
 | **Updates** | Renovate waits 7 days before proposing a new version; `pip-audit` and `npm audit` in CI. The UI's npm dependencies are pinned exactly and install scripts are disabled. CI's own tools are pinned too: `pip-audit` to a version (`uvx pip-audit==2.10.1`), and the kubeconform image to its digest. |
-| **Our releases** | `.github/workflows/release.yml` runs on a pushed `v*` tag. It builds three images for linux/amd64 and linux/arm64 with Docker Buildx and pushes them to `ghcr.io/therick/meritorder`, tagged with the version without the `v`: `<version>` (the gateway, worker and migrate image), `<version>-gpu` (adds SkyPilot 0.14.2) and `<version>-compressor` (adds llmlingua and torch, no SkyPilot). Each also moves its own `latest`: `latest`, `latest-gpu` and `latest-compressor` (the variants' `flavor` sets `onlatest=true`, so the suffix applies to `latest` too and a variant never overwrites the main image's). Each push carries an SBOM and build provenance (`provenance: mode=max`) as attestations, and each image digest is signed with cosign, keyless, through GitHub's OIDC token (Sigstore). Every action is pinned to a commit hash. No tag exists yet, so nothing is published. The workflow doesn't publish the Helm chart or a PyPI package: install the chart from `charts/meritorder` in the repo. |
+| **Our releases** | `.github/workflows/release.yml` runs on a pushed `v*` tag. It builds three images for linux/amd64 and linux/arm64 with Docker Buildx and pushes them to `ghcr.io/therick/meritorder`, tagged with the version without the `v`: `<version>` (the gateway, worker and migrate image), `<version>-gpu` (adds SkyPilot 0.14.2) and `<version>-compressor` (adds llmlingua and torch, no SkyPilot). Each also moves its own `latest`: `latest`, `latest-gpu` and `latest-compressor` (the variants' `flavor` sets `onlatest=true`, so the suffix applies to `latest` too and a variant never overwrites the main image's). Each push carries an SBOM and build provenance (`provenance: mode=max`) as attestations, and each image digest is signed with cosign, keyless, through GitHub's OIDC token (Sigstore). Every action is pinned to a commit hash. The workflow then verifies what it published, as below, and fails if a signature, an SBOM or the provenance is missing. The workflow doesn't publish the Helm chart or a PyPI package: install the chart from `charts/meritorder` in the repo. |
 | **Images** | Slim base image (`python:3.14-slim`; the package itself supports Python 3.12 and newer), non-root user (uid 10001). The Helm chart runs it with a read-only root filesystem and all capabilities dropped. |
 | **Reporting issues** | `SECURITY.md`: report privately through GitHub's private vulnerability reporting. |
+
+### Verifying an image
+
+Before you run an image, check that this repository's release workflow built and signed it, from a `v*` tag, and look at
+what's inside it. With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 2 and Docker Buildx:
+
+```bash
+IMAGE=ghcr.io/therick/meritorder:0.0.1      # or -gpu, -compressor; better, the digest (…@sha256:…) you deploy
+cosign verify "$IMAGE" \
+  --certificate-identity-regexp '^https://github.com/therick/meritorder/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+docker buildx imagetools inspect "$IMAGE" --format '{{ json .SBOM }}'        # the packages inside (SPDX)
+docker buildx imagetools inspect "$IMAGE" --format '{{ json .Provenance }}'  # how and from which commit it was built (SLSA)
+```
+
+`cosign verify` fails unless the signature comes from that workflow file in this repository on a version tag, so an
+image built anywhere else (a fork, a developer's machine) doesn't pass. Kubernetes clusters can require it at admission
+with Sigstore's policy-controller or Kyverno's `verifyImages`, using the same identity and issuer.

@@ -162,6 +162,28 @@ The ledger keeps it (`route_reason`), and the console shows it under Reports →
 Dispatch feed. A team routing by expected total cost gets both models' chances and costs, and an escalation what it
 compared ([Expected total cost](#expected-total-cost-to-finish-the-task)).
 
+### Named tiers
+
+A caller can ask for a tier by name instead of a model: `frontier`, `standard`, `cheap` and `embed` by default
+([decision 72](09-decisions.md#72-named-tiers-a-route-listing-and-a-callers-data-policy)). A chat tier is `auto` at a
+fixed level (frontier 5, standard 3, cheap 1), with the task (coding or general) taken from the request unless the tier
+sets one; an embedding tier is one model, by default the cheapest priced embedding model. The gateway owns the mapping:
+change `tiers` in the config and every caller follows. A model with the same name as a tier wins. `X-Route-Floor` still
+overrides a tier's level. The ledger records the tier's name as the requested model.
+
+```yaml
+tiers:
+  frontier: {level: 5}
+  standard: {level: 3}
+  cheap: {level: 1}
+  embed: {kind: embedding}            # or {kind: embedding, model: text-embedding-3-small}
+  review: {level: 4, task: coding}    # your own
+  pinned: {model: claude-sonnet}      # a fixed model
+```
+
+`GET /v1/routes` lists each tier's candidate models and where each can send a request: provider, price, and the data
+facts in [06](06-auth-and-spend.md#data-policy).
+
 ## The cost function
 
 For each candidate backend `b`, over the session's expected remaining turns:
@@ -1320,6 +1342,22 @@ Moving costs nothing when the session's cache is already gone:
 And one move happens even mid-task, because staying would fail: the conversation has outgrown the
 model's context window (below).
 
+## Older model names
+
+A request that names another version of a configured model, such as `claude-sonnet-4-5` from a settings file, a script
+or an older client, matches the model through its aliases (`claude-sonnet-*`) and gets the model's current version
+(`claude-sonnet-5-5`). The response says so: `x-meritorder-upgraded-from: claude-sonnet-4-5`. `routing.upgrade_versions`
+(on by default; Configuration → Routing) turns it off: then only the model's name, aliases without a version
+(`sonnet`) and the version its routes serve are accepted, and another version gets a 404 that names the current one.
+To serve an older version on purpose, configure it as its own model.
+
+Settings the current version refuses are fitted to it on the way out (formats/thinking.py). An old thinking budget
+(`thinking: {type: enabled, budget_tokens}`), which Fable, Opus 4.7 and later, Sonnet 5 and later and Haiku 5.5 refuse,
+becomes adaptive thinking; when the request names no effort, the budget sets one (under 4,096 tokens `low`, under 16,384
+`medium`, under 32,768 `high`, otherwise `xhigh`, at the nearest level the model has). `thinking: {type: disabled}`,
+which Fable, Opus 5.5 and Sonnet 5.5 refuse, becomes `between_tools` on Sonnet 5.5 and low effort on the others.
+Models that take the settings as sent aren't touched.
+
 ## Context windows
 
 Each model's context window comes from the live price data (`context_window`, overridable per model).
@@ -1430,6 +1468,42 @@ get no `route_features` row, auto or named. The labels are what follows an answe
 stream, asking again in a new session), and none of that can follow a batch request: every one would look like a
 success, and one followed by the same person's live request with similar words would look like someone giving up
 (decision 45).
+
+## OCR
+
+`POST /v1/ocr` reads a document (PDF, image, Word, PowerPoint) into text. It speaks Mistral's OCR API, so Mistral's SDK
+and LiteLLM's `ocr()` work unchanged, and takes a plain upload too:
+
+```bash
+curl $GW/v1/ocr -H "authorization: Bearer $KEY" -F file=@scan.pdf                    # the reply, with `text`
+curl $GW/v1/ocr -H "authorization: Bearer $KEY" -H "accept: text/markdown" -F file=@scan.pdf   # the text alone
+meritorder ocr scan.pdf                                                              # the same, from the CLI
+```
+
+The reply is Mistral's (`pages`, each with its `markdown`, `tables`, `images`, `dimensions`, and `blocks` and
+`confidence_scores` when asked for; `document_annotation`; `usage_info.pages_processed`) plus `text`, every page's
+markdown joined. More detail is Mistral's own options: `include_blocks` (paragraph boxes and block types),
+`confidence_scores_granularity` (page, block or word), `table_format`, `extract_header`/`extract_footer`,
+`include_image_base64`, and annotations (`document_annotation_format`, `bbox_annotation_format`: fields read from the
+page against a JSON Schema, priced higher).
+
+**Routing** is the embeddings rule: OCR models (`kind: ocr`) are never swapped for one another, so a request goes only to
+backends serving the model it names, the cheapest healthy one first, with fallback. No model, or `ocr`, is the `ocr`
+tier: the cheapest priced OCR model (Mistral OCR 3 as shipped), unless `tiers.ocr.model` names one. The shipped models
+are `mistral-ocr` (OCR 4.1, on Mistral's API: blocks and confidence scores), `mistral-ocr-3` (half the price) and
+`mistral-ocr-4-0` (OCR 4.0 in Microsoft Foundry, off until deployed: `MERITORDER_FOUNDRY_MISTRAL=true`). Foundry reads a
+document only from the request, so a document given by URL skips it. The gateway never fetches a URL itself.
+
+**Prices** are per page (`per_page`, and `per_annotated_page` for a request asking for annotations), from LiteLLM's list
+like other direct-API prices. Before a request is sent, its pages are counted where they can be (`pages`, an image, or an
+inline PDF's page objects), and the per-request cost limit applies to that; a document whose pages can't be counted (at a
+URL, or an Office file) is taken as the provider's most, 1,000 pages, unless the request names its `pages`. What's
+charged is what the provider says it read. The ledger records the pages (`pages`; Reports show them once there are any),
+`client_format` `ocr`, and `ocr_annotated` as a tag. The data-policy headers, budgets, rate limits and the opt-in
+response cache (the same file and options, for a team that turns it on) apply as for chat.
+
+Text read from a document is someone else's words, so screening counts a shell command running `meritorder ocr` as
+untrusted content, like a web fetch ([06](06-auth-and-spend.md#request-screening)).
 
 ## When a model refuses
 
