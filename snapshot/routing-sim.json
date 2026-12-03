@@ -1,6 +1,6 @@
 {
- "generated": "2026-11-18T13:06:16.341Z",
- "commit": "06b941a805e6b613e8cc6082e843a400f13c5693",
+ "generated": "2026-12-02T13:13:58.463Z",
+ "commit": "239e172c748c0927e440706a3ae63d3b27deef1b",
  "source": "scripts/routing_sim.py (src/meritorder/routing_eval.py) in the main repository",
  "commands": {
   "standard": "uv run python scripts/routing_sim.py run --tasks 2000 --mix standard",

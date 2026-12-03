@@ -2,7 +2,113 @@
 
 ## Unreleased
 
+- Agents sign in to the MCP gateway in the browser (OAuth 2.1): `claude mcp login <server>` or `codex mcp login <server>`
+  opens the console, the person approves it, and the agent gets an hour's access token and a refresh token that work
+  only on `/mcp/<server>`. No key in the agent's config. A sign-in lasts `auth.agent_sign_in_days` (30); My usage lists
+  them, with Sign out; disabling the person or a new password ends them. Loopback redirects only. The Tools page shows
+  the new commands (decision 85). Needs migration 28.
+- Limits on particular MCP tools, per team (`mcp.tool_limits`): each person's calls of a server/tool glob a minute, an
+  hour or a day (`{tools: "github/create_*", calls: 20, per: hour}`). Over a limit, the call gets an error result and
+  never reaches the server. Edited under Config → Teams (decision 75).
+- Models after untrusted content, per team (`screening.untrusted_models`): once a session has read a web page, a search
+  result or a document, `auto` and tiers send it only to the listed models (those that resist prompt injection best),
+  mid-task too. Never refuses: what they can't take goes where it would have, tagged. Tag `untrusted_route`; Reports →
+  Security shows it (decision 84). Screening now runs before routing.
+- Work types per team (`teams[].classification.types`, Config → Teams → Work types): a team's own kinds of work, tried
+  before the shared ones; one named like a shared type replaces it for that team. Labels and the embedding classifier
+  use the team's list (decision 78).
+- The Work report reads ClickHouse when it's set up (`reporting.clickhouse`), like other tag breakdowns: tasks are
+  grouped there instead of in Postgres, with the same answers (compared against Postgres in CI). Labels stay in Postgres.
+- Compose: Postgres, Redis, ClickHouse and Caddy restart with Docker (`restart: unless-stopped`), so the stack comes back
+  whole after Docker or the machine restarts; before, the gateway, worker and controller restarted against a stopped
+  Postgres until it was started by hand.
+- Screening also decodes percent-encoding and `\x`, `\u` and octal escapes (`printf '\x63\x75...' | bash`), and reads
+  Codex's `apply_patch` for the files it writes: a patch to `.codex/config.toml`, `.claude/settings.json`, pi's settings
+  or extensions, a git hook or a CI workflow is a `config_write`, held back by `screening.tool_calls` like an Edit to
+  one (decisions 80, 81).
+- Security audit per team (`audit`, off, with a required cap): a cheap model checks a sample of the untrusted content
+  agents read for prompt injection, in the background. Reports → Security (`GET /v1/reports/security`) shows screening's
+  findings, redactions, held-back calls, moderation and each team's injection rate (decision 83). Needs migration 27.
+- Moderation per team (`moderation.mode`): OpenAI's free moderation endpoint reads each task's first prompt. Shadow runs
+  it beside the model call and records the categories; route sends flagged tasks only to `safe_models`; refuse refuses
+  them. A failed or late check never stops a request (decision 82).
+- Screening reads through base64 and hex: keys and shell commands hidden in them are found (`encoded_secret`,
+  `encoded_pipe_to_shell`, ...), and redaction replaces an encoded secret whole. New kinds: `decode_to_shell`
+  (`base64 -d | sh`) and `homoglyph` (Latin mixed with Cyrillic or Greek in a word) (decision 81).
+- Risky tool calls in models' answers, per team (`screening.tool_calls`: `after_untrusted` or `always`): a call the
+  screening rules mark risky (`curl | sh`, uploads, credential reads, config writes, a key in its arguments) is replaced
+  with a short notice before the agent gets it, in streams too; the turn then ends so the person sees why. Secrets the
+  model writes are counted (`screen_response`). Tagged `screen_blocked` (decision 80).
+- Secrets in requests, per team (`screening.secrets`): `redact` replaces each key, token, private key or database
+  password with a marker that's the same every turn (so prompt caches keep hitting) before the request is routed;
+  `block` refuses a request whose new messages carry one. Prompts, tool results, tool calls, embedding inputs,
+  `count_tokens` and batches; tagged `screen_redacted` (decision 79). Request screening's settings are now on the
+  console (Configuration → Teams).
+- Work types for reports: each task (a prompt and every request an agent sends for it) is labeled once with what it asks
+  for (review, tests, bugfix, feature, ...), and its requests carry `task`, `work`, `work_by` and `work_did` (what the
+  agent did: edits by kind of file, test and build runs). Each team picks the rules (the default, free), embeddings
+  (any embedding model the gateway routes), or off; a cheap model can label a sample, under a monthly cap, to show
+  how often each is right and to teach the embeddings. Reports → Work and `GET /v1/reports/work`; the types are
+  editable under Configuration → Reporting (decision 78). Needs migration 26 (`meritorder migrate`).
+- `meritorder embedder`: Model2Vec's static embedding models on CPU behind OpenAI's embeddings API, free and local
+  (`potion-base-32m`, `potion-base-8m`; Compose `--profile embedder`, Helm `embedder.enabled`). The work classifier's
+  default model, and an embedding model anything can use through `/v1/embeddings`. The default image now carries the
+  `embedder` extra (numpy and tokenizers, no torch).
+- OCR: `POST /v1/ocr` reads a document or image into text, speaking Mistral's OCR API (blocks, tables, confidence scores
+  and annotations when asked), plus a multipart upload, `text` in the reply, and `Accept: text/markdown`. OCR models are
+  priced per page from LiteLLM's list and routed like embeddings; `meritorder ocr FILE` from the CLI. Ships Mistral OCR
+  4.1 and 3, and OCR 4.0 in Foundry. The ledger records pages (decision 77). Needs migration 25 (`meritorder migrate`).
+- Older model names (`claude-sonnet-4-5`) get the model's current version, as before, now as a setting
+  (`routing.upgrade_versions`, on; Configuration → Routing) and said on the response (`x-meritorder-upgraded-from`).
+  Off, other versions get a 404 naming the current one.
+- Fixed: requests with an old thinking budget (`thinking: {type: enabled}`) or thinking off, sent to a Claude model that
+  refuses them (Opus 4.7 and later, Sonnet and Haiku 5 and later, Fable), failed with a 400 and were retried elsewhere.
+  They're now sent as adaptive thinking at a matching effort.
+- What agents bring, per team (`agent_tools`): the MCP servers, tools and skills Claude Code, Codex and pi offer the
+  model, read from their requests. Shadow lists them on the Tools page and tags requests; enforce leaves out what the
+  team doesn't allow, the same way every turn so prompt caches keep hitting (decision 76).
+- MCP servers and each team's MCP access are set on the console: Configuration → MCP, and the team's settings.
+- An MCP gateway: register MCP servers once (`mcp.servers`, with the gateway's credential or each person's own) and
+  agents reach them at `/mcp/<server>` with their Merit Order key. Per-team server and tool allow-lists, tool
+  definitions pinned with admin approval of changes, keys in tool arguments and results recorded or blocked, a
+  per-person call limit, and a log of every call (never its arguments or results) on the console's new Tools page
+  (decision 75). Needs migration 24 (`meritorder migrate`).
 - Contributions now need a signed CLA (CLA.md); DCO sign-off is no longer required.
+- People sign in to the console as themselves: an email address and password kept by Merit Order (invited with a
+  one-time link from the People page, or `meritorder accounts create`), with a session in an HttpOnly cookie. API keys
+  are for harnesses and services; one typed into the console opens a session tied to it, and the browser no longer
+  stores it. Signing out ends the session on the gateway (decision 69). Needs migration 21 (`meritorder migrate`).
+- The release workflow verifies each image it publishes (signature from this workflow on a tag, SBOM, provenance), and
+  docs/07 says how to verify an image yourself.
+- Budget step-down, per team (`budget_step_down`): from a share of any budget spent, new `auto` and tier tasks go to
+  cheaper models instead of being refused at 100%, with an optional grace past the team's and people's budgets;
+  tagged `budget_step_down` (decision 74).
+- Two-factor sign-in for local accounts: authenticator-app codes and ten recovery codes, in the console and
+  `meritorder login`; an admin can reset it for someone who lost their device. `MERITORDER_AUTH_KEY` seals the secrets
+  (decision 73). Needs migration 23.
+- Named tiers (`frontier`, `standard`, `cheap`, `embed`) a caller asks for by name; per-backend `provider`,
+  `zero_retention` and `trains_on_data`; a caller's data policy per request (`X-MeritOrder-Allowed-Providers`,
+  `X-MeritOrder-Zero-Retention: required`, refused with `403 data_policy`); `GET /v1/routes` lists each tier's candidates
+  with providers, prices and data facts (decision 72).
+- When a console session ends (expired, signed out elsewhere, disabled), the console goes back to its sign-in page and
+  says why, instead of showing errors on every panel; signing in again returns to the same page.
+- The console shows people by name or email address everywhere (header, reports, requests, keys, batches, GPUs,
+  dispatch), never an identity provider's GUID; `GET /v1/reports/people` gives the names a viewer may see.
+- Request screening, per team, in shadow mode (`screening.mode: shadow`): hidden Unicode, keys in prompts and tool
+  calls, risky tool calls (download piped to a shell, uploads, DNS exfiltration, credential reads, config writes),
+  image links with data, and untrusted web content marking a session; recorded as `screen` tags and
+  `meritorder_screening_findings_total`, nothing blocked (decision 71).
+- Console sign-in hardened after a security review: passwords only for accounts invited by email; a team lead's link
+  can't lead to more than the user role; resets revoke `meritorder login` keys; parallel attempts count against the
+  limit; link tokens out of URLs; `__Host-` session cookie over HTTPS. Needs migration 22.
+- Claude Code's agent labels are recorded as tags (`cc_agent`, `cc_parent_agent`, `cc_agent_type`, `cc_request_class`),
+  so reports show what each subagent and kind of request cost. A request carries up to 32 tags (was 10).
+  `GET /v1/capabilities` tells a service built on the gateway (Blackstart) how usage, cost, attribution, cache
+  affinity and embeddings work here (decision 70).
+- The console signs in with your organization's SSO (Entra, Google, any OIDC provider) through a "Sign in with …"
+  button: the authorization-code flow with PKCE. Register `<gateway>/auth/sso/callback` as a redirect URI; Google needs
+  a Web application client (`MERITORDER_OIDC_BROWSER_CLIENT_ID`, `MERITORDER_OIDC_BROWSER_CLIENT_SECRET`).
+  `meritorder login` asks for your email address and password on gateways without SSO.
 
 ## 0.0.1 (2026-11-15)
 

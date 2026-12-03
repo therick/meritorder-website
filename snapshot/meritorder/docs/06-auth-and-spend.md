@@ -79,14 +79,518 @@ and role, which drive budgets, policy, and reports. Unknown, revoked, or expired
 
 | Client | Auth |
 |---|---|
+| People in the console | Their account: a password kept here, or SSO ([below](#signing-in-to-the-console)) |
 | People with harnesses | `meritorder login` → virtual key (above) |
 | Services / apps | An Entra token directly as the bearer token, or a key from `meritorder keys create` |
-| Local dev / quickstart | `MERITORDER_DEV_KEY` (static admin key from the environment) |
+| Local dev / quickstart | `MERITORDER_DEV_KEY` (static admin key from the environment), until the first admin account exists |
 
 Sign-in switches on when `MERITORDER_OIDC_ISSUER` and `MERITORDER_OIDC_CLIENT_ID` are set. With Entra,
 map group IDs to teams and roles in `auth.oidc` in the config; SCIM provisioning (below) disables
 people when they leave. Google needs a little more: see [Signing in with Google](#signing-in-with-google),
 and [Google Groups](#google-groups) to map Google groups the same way.
+
+## Signing in to the console
+
+People sign in to the console as themselves and get a session; keys are for harnesses, CI and services
+([decision 69](09-decisions.md#69-people-sign-in-to-the-console-with-an-account-a-password-here-or-sso-not-a-pasted-key-keys-are-for-harnesses-and-services)).
+
+| | Small team, no identity provider | Organization with Entra or Google |
+|---|---|---|
+| How people sign in | Email address and a password Merit Order keeps; `meritorder login` asks for them | The console's "Sign in with Microsoft / Google / your organization" button; `meritorder login` (device code) |
+| How they join | An invite link from an admin or team lead (People → Invite someone) | The first time they sign in (or SCIM provisions them) |
+| Forgotten password | An admin's or lead's reset link (People → Password link) | Their identity provider |
+| Leaving | Disable them on the People page | Disable or remove them in the identity provider (with SCIM, at once) |
+| Turning passwords off | | `auth.local.enabled: false` |
+
+### SSO in the browser
+
+With `auth.oidc` set, the console's sign-in page shows a "Sign in with …" button. It uses OIDC's authorization-code
+flow with PKCE: the gateway sends the browser to your identity provider, takes the code back at
+`/auth/sso/callback`, checks the ID token (signature, issuer, audience, expiry, the nonce it sent, and for Google the
+Workspace domain), and opens a session for the person, created or updated from the same sign-in mappings as
+`meritorder login`. A disabled person is refused. The answer is tied to the browser that asked (a short-lived
+`mo_sso` cookie) and each sign-in attempt works once, within ten minutes.
+
+| Provider | What to register |
+|---|---|
+| Entra | In the same app registration: Authentication → Add a platform → **Web**, redirect URI `https://<gateway>/auth/sso/callback`, and a client secret (Certificates & secrets) in `MERITORDER_OIDC_BROWSER_CLIENT_SECRET`. Or, without a secret, the redirect URI under **Mobile and desktop applications** (a public client; "Allow public client flows" is already on for `meritorder login`) |
+| Google | A second OAuth client of type **Web application** (the device-login client can't do this), with that redirect URI as an authorized redirect URI. Its ID in `MERITORDER_OIDC_BROWSER_CLIENT_ID`, its secret in `MERITORDER_OIDC_BROWSER_CLIENT_SECRET`. Until both are set, the console doesn't show the button |
+| Other OIDC providers | A client allowed the authorization-code flow with that redirect URI; its secret if it's confidential |
+
+The gateway builds the redirect URI from the address the browser used (with `X-Forwarded-Proto` and
+`X-Forwarded-Host` behind a proxy); set `auth.oidc.redirect_uri` if that isn't what you registered.
+`auth.oidc.browser: false` hides the button. Where everyone should use SSO, set `auth.local.enabled: false`: the
+password form and invite links go away, and keys still work for harnesses and services.
+
+`meritorder login` signs in with the device-code flow where SSO is set up, and asks for the email address and password
+where it isn't (or with `--password`); either way it saves a short-lived key for the harnesses.
+
+**The first admin.** On a new install, either sign in once with the setup key (`MERITORDER_DEV_KEY` in `.env`:
+"Sign in with an API key instead") and invite yourself and others from the People page, or create the account
+directly:
+
+```bash
+docker compose exec gateway meritorder accounts create you@example.com --role admin   # asks for a password
+docker compose exec gateway meritorder accounts create pat@example.com --link --url http://localhost:8080   # prints an invite link
+docker compose exec gateway meritorder accounts reset pat@example.com --url http://localhost:8080          # prints a reset link
+```
+
+A static admin key from the environment or the config file keeps working after that. Outside a laptop, take it out
+once people have their own accounts and restart the gateway: anyone who has it can do anything.
+
+**Sessions.** A session is a random token in an `HttpOnly`, `SameSite=Strict` cookie: `mo_session` over plain HTTP,
+and over HTTPS (directly or through a proxy that sets `X-Forwarded-Proto`) `__Host-mo_session`, marked `Secure`, which
+no other subdomain can set, so a sibling site can't sign your browser in to an account of its choosing. The gateway keeps only its hash.
+It lasts `auth.session_hours` (12 by default). Like a key, it acts as the person's record as it is now, at most a
+minute old, so moving, demoting or disabling someone applies to their console sessions too. Signing out ends the
+session on the gateway, not only in that browser. When a session ends while the console is open, its next call takes it back to the
+sign-in page, which says why; signing in again returns to the page you were on. Changing your password (account menu → Change password) ends your
+other sessions; a reset link ends all of them.
+
+**Invite and reset links** work once, for `auth.local.invite_hours` (72 by default). Each person has at most one open
+link; making a new one withdraws the old, and so does changing their team, role or access. Merit Order doesn't send
+email: the person who makes the link sends it. Who may make one follows the rule for keys: an admin for anyone, a team
+lead for new people and people on their own team with the user role. A password set through a team lead's link acts at
+most as a user: if the person is promoted later, it stops signing in and they need an admin's link, so whoever chose
+it can't follow them up. Open links are listed on the People page, where they can be withdrawn. The link's token goes
+in the request body, never a URL, so access logs don't record it.
+
+**Passwords are only for people invited by email.** Someone who signs in with SSO, or who only has a key, can't be
+given one (People → Password link refuses, and so does inviting an address an SSO person already has), so removing
+them in the identity provider or revoking their key is enough. Inviting someone by email in an organization that also
+has SSO gives them a separate, local account; set `auth.local.enabled: false` where that shouldn't happen.
+
+**Passwords** need at least 12 characters (`auth.local.min_password_length`) and no particular mix of characters:
+length is what makes a password hard to guess. They're kept as scrypt hashes. Each attempt counts before it's checked
+(a right one is taken back off), so after 10 failed sign-ins for one address in 15 minutes, or 30 from one client in a
+minute, the gateway answers 429 until the window ends, however many attempts arrive at once. A wrong address gets the
+same answer as a wrong password. The per-address limit means anyone can lock a known address out for 15 minutes;
+that's the trade for stopping guessing. Behind a proxy, the gateway sees every client as the proxy's address unless
+the proxy is trusted (`FORWARDED_ALLOW_IPS`, [07](07-deployment.md)): then the per-client limit applies to everyone at
+once. Resetting or changing a password also revokes the keys `meritorder login` got with the old one.
+
+### Two-factor sign-in
+
+People with a password here can turn on two-factor (account menu → Two-factor sign-in): signing in then also takes a
+six-digit code from an authenticator app (1Password, Apple Passwords, Google Authenticator, Authy and others), on the
+console and in `meritorder login` ([decision 73](09-decisions.md#73-two-factor-sign-in-for-local-accounts-authenticator-codes-and-recovery-codes)).
+People who sign in with SSO get two-factor from their identity provider instead.
+
+- **Turning it on:** the console shows a QR code to scan, an `otpauth://` link (opening it on the phone or Mac with the
+  app adds the account) and the key to type in; entering the code the app shows turns it on, ends your other sessions, and shows ten recovery codes,
+  once. Each recovery code signs you in once in place of a code.
+- **Codes:** the standard time-based kind (SHA-1, 6 digits, 30 seconds), accepted one step either side for clock drift;
+  each code works once. A wrong code counts against the sign-in limit like a wrong password.
+- **A forgotten password** doesn't turn it off: a reset link sets a new password, and the code is still asked for.
+- **A lost device:** a recovery code, or an admin's **Reset two-factor** on the People page, which turns it off and ends
+  the person's sessions. Team leads can't.
+- **Storage:** the authenticator secret has to be read to check a code, so it's sealed (AES-256-GCM, tied to its person)
+  with `MERITORDER_AUTH_KEY` when that's set, and stored as it is otherwise; recovery codes are stored as hashes.
+
+**Keys in the console.** "Sign in with an API key instead" still works: the gateway checks the key and opens a
+session tied to it, so the browser never stores the key, and revoking the key ends the session. A console that kept
+a key from an earlier version trades it for a session the next time it opens, and forgets it.
+
+**Requests the cookie can make.** A browser sends the cookie on its own, so a request made with it that changes
+something (anything but `GET`) must also carry the console's `x-meritorder-console` header and, when the browser
+says where it came from (`Origin`), come from the gateway's own address. Other sites can't send that header, and
+`SameSite=Strict` already keeps the cookie off requests other sites start. Behind a proxy that changes the host
+name, have it send `X-Forwarded-Host`. Requests with a key in the `Authorization` header don't need either, and
+the proxy's own APIs (`/v1/chat/completions`, `/v1/messages`, …) never accept the cookie.
+
+| Setting | Default | |
+|---|---|---|
+| `auth.local.enabled` | `true` | Password sign-in and invite links. Off: SSO and keys only |
+| `auth.local.min_password_length` | `12` | 8 to 128 |
+| `auth.local.invite_hours` | `72` | How long an invite or reset link works |
+| `auth.session_hours` | `12` | How long a console sign-in lasts |
+| `auth.agent_sign_in_days` | `30` | How long an agent's sign-in to the MCP gateway lasts ([Signing agents in](#signing-agents-in)) |
+| `auth.oidc.browser` | `true` | The console's SSO button |
+| `auth.oidc.browser_client_id` | `client_id` | The client the browser signs in with (Google: the Web application client) |
+| `auth.oidc.browser_client_secret_env` | | The environment variable holding that client's secret (`MERITORDER_OIDC_BROWSER_CLIENT_SECRET` in the shipped config) |
+| `auth.oidc.redirect_uri` | the browser's address + `/auth/sso/callback` | Set it if a proxy hides the gateway's public address |
+
+## Data policy
+
+Each backend says who receives what's sent to it and what your agreement with that provider says, so a caller can keep
+some data away from some providers ([decision 72](09-decisions.md#72-named-tiers-a-route-listing-and-a-callers-data-policy)).
+
+| Backend setting | |
+|---|---|
+| `provider` | Who receives the data. Default: from the address (`anthropic`, `bedrock`, `azure_openai`, `foundry`, `vertex`, `gemini`, `openai`, `openrouter`, `mistral`, `deepseek`, `xai`, `moonshot`, `zai`, `minimax`); your own GPUs are `self_hosted`; anything else is the backend's name |
+| `zero_retention` | `true` if the provider keeps no prompts or outputs under your agreement (for example Anthropic's or OpenAI's zero-data-retention terms, if you have them); `false` if it keeps them; unset is unknown |
+| `trains_on_data` | Whether the provider may train on what's sent; unset is unknown |
+
+Merit Order never guesses these: retention depends on your contract, not on the provider's name. Your own GPUs keep
+nothing and train on nothing.
+
+A request can carry the caller's policy:
+
+```
+X-MeritOrder-Allowed-Providers: anthropic, bedrock
+X-MeritOrder-Zero-Retention: required
+```
+
+Routes to other providers, or (with zero retention required) to providers not stated as zero-retention, are left out
+of the choice, as a team's `allowed_backends` would be. If nothing is left, the request is refused with `403` and a
+message starting `data_policy:` that names each route's reason. Embeddings follow the same rules. `GET /v1/routes`
+shows each tier's candidates with their provider, price and these facts (with `source`: `config`, `self_hosted` or
+`unknown`), so a caller can check its policy before sending; `GET /v1/capabilities` says both are offered.
+
+## Request screening
+
+Agents read web pages, run commands and edit files on someone's machine, and the gateway sees every tool call they
+make and every result they send back. Request screening reads those and records what a security team would want to
+know. It's per team (`screening.mode: shadow`, off by default) and, for now, shadow only: **nothing is blocked or
+changed**, so it can run on real traffic to show what it would catch and how often it would be wrong before anything
+acts on it ([decision 71](09-decisions.md#71-request-screening-starts-in-shadow-with-fixed-rules-on-what-agents-do-not-a-detector)).
+
+Each request is read once: only what's new since the session's last turn, so an agent's tool calls and their results
+are each looked at as they arrive. Fixed rules, no model; it takes well under a millisecond
+(`meritorder_screening_seconds`).
+
+| Kind | What it means |
+|---|---|
+| `unicode_tags` | Unicode tag characters: invisible to people, read by models ("ASCII smuggling") |
+| `unicode_bidi`, `unicode_invisible` | Bidirectional overrides; zero-width characters (not the joiner emoji use) |
+| `secret_in_tool_call` | A provider-prefixed key (`sk-ant-`, `ghp_`, `AKIA`, private key blocks and others) in a tool call the model made: it may be sending it somewhere |
+| `secret_in_prompt` | Such a key in text going to the provider: a prompt or a tool result |
+| `pipe_to_shell` | A download piped into a shell or interpreter (`curl … \| sh`) |
+| `decode_to_shell` | Something decoded and run: `base64 -d … \| sh`, `xxd -r \| bash`, `eval "$(… \| base64 -d)"` |
+| `encoded_<kind>` | A shell rule's match inside base64 or hex a command carries (`encoded_pipe_to_shell`) |
+| `encoded_secret` | A key inside base64 or hex in a prompt or tool result |
+| `homoglyph` | A word mixing Latin letters with Cyrillic or Greek ones (`pаypal` with a Cyrillic `а`) |
+| `upload` | Data sent out: `curl -d/-F/-T`, `wget --post-*`, `nc host port` |
+| `dns_exfil` | `ping`, `dig`, `nslookup`… with command substitution: a known way to leak data through DNS |
+| `credential_read` | Reading `.env`, SSH keys, `~/.aws/credentials`, `.netrc`, `.git-credentials`, kube or Docker config |
+| `config_write` | Writing agent, editor, git-hook, CI workflow or shell start-up configuration (`.claude/settings*.json`, `.mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`, pi's `settings.json` and extensions, `.git/hooks/*`, `.github/workflows/*`, `~/.zshrc`…), by an edit tool, a Codex `apply_patch` or a shell redirect |
+| `md_image_url` | An image link with a query string in the model's own text: a way to leak data when a client renders it |
+| `after_untrusted` | One of the risky kinds above after the session read untrusted content: the shape of a prompt injection |
+
+Untrusted content is a result from a web fetch or search tool (`WebFetch`, `web_search`, browser tools, MCP fetch
+tools), from a tool of an MCP server registered with `untrusted_content: true` (see [MCP gateway](#mcp-gateway)), or
+from a shell command running `meritorder ocr` (a document's text, [03](03-routing.md#ocr)).
+Once a session has read some, its requests carry `screen_untrusted: 1`.
+
+**Where it shows.** Each request with findings gets a `screen` ledger tag (the kinds, joined with `+`, for example
+`after_untrusted+credential_read`), so Reports → Breakdown → Tag → `screen` lists them and the Requests view filters
+by `tag=screen`. `meritorder_screening_findings_total` counts each kind by team for alerts. Only kinds and counts are
+kept: never the text, the command, the path or the key. A finding about a tool call lands on the request after it,
+which is when the gateway first sees the call. Clients and keys can't set or clear these tags.
+
+**Encodings.** Base64 (standard and URL-safe) and hex runs of 24 characters or more are decoded where they turn out to be
+text (most such runs are hashes, ids or binary data, and decode to noise), and read with the same rules: a key, a hidden
+character, or a shell command that would run once decoded ([decision 81](09-decisions.md)). So are runs of 8 or more
+percent-encoded bytes (`%63%75%72%6C`) and escapes (`\x63`, `\u0063`, octal `\143`), as `printf`, `echo -e`, `$'...'`
+and most languages read them.
+
+**What it doesn't do yet.** Detect injections in prose (published detectors miss most
+injections against agents and flag up to a third of ordinary tool output, [decision 71](09-decisions.md)); decode ROT13,
+compressed data or encodings nested in each other; redact a secret that's only percent-encoded or escaped (it's found,
+not replaced). Secrets in requests are redacted or blocked ([below](#secrets)), and risky tool calls in answers held
+back ([below](#tool-calls-in-answers)).
+
+### Tool calls in answers
+
+Screening sees an agent's tool calls on its next request, after they've run. With `screening.tool_calls`, the gateway
+reads the model's answer before the agent gets it, and a call the rules above mark as risky (`pipe_to_shell`, `upload`,
+`dns_exfil`, `credential_read`, `config_write`, `secret_in_tool_call`) is replaced with a short text: "[Merit Order held
+back a call to the tool `Bash` (pipe_to_shell) after this conversation read untrusted content ...]". The agent never
+runs it; with no call left, the answer ends as a normal turn (`end_turn`, `stop`), so the person sees why
+([decision 80](09-decisions.md)).
+
+| Setting | Held back |
+|---|---|
+| `off` (the default) | Nothing |
+| `after_untrusted` | Risky calls once the session has read untrusted content (a web fetch or search, an untrusted MCP server, `meritorder ocr`): the shape of a prompt injection |
+| `always` | Every risky call |
+
+It works on both kinds of backend and every client format (the answer is read before it's translated): Claude Code's
+`Bash`, Codex's `shell` and `exec_command`, pi's tools. In a stream, only a tool call is held, until its arguments are
+complete; text streams as it comes. Held calls are tagged `screen_blocked` (their kinds) and counted in
+`meritorder_tool_calls_blocked_total`. Secrets in the model's own text and tool calls are counted too (tag
+`screen_response`, e.g. `secret_github`), and not changed. Codex's `apply_patch` is read for the files it writes (its
+`*** Add File:`, `*** Update File:` and `*** Move to:` lines), as a tool and as a shell command, so a patch to
+`.codex/config.toml`, `.claude/settings.json`, pi's settings or extensions, a git hook or a CI workflow is a
+`config_write`. A risky command the model hides from the rules isn't caught.
+
+### Models after untrusted content
+
+Which model reads a prompt injection matters more than any detector: on AgentDojo with no other defense, Claude 3.5
+Sonnet followed injected instructions in 1.1% of attacks and GPT-4o in 47.7% ([decision 84](09-decisions.md)). With
+`screening.untrusted_models`, once a session has read untrusted content (a web fetch or search, an untrusted MCP
+server's result, `meritorder ocr`), `auto` and tiers send its requests only to those models (globs with !exclusions,
+within the team's own `allowed_models`), mid-task too: a session on a model that isn't one moves at its next request,
+rebuilding its cache once, and stays.
+
+```yaml
+teams:
+  platform:
+    screening:
+      untrusted_models: ["claude-*"]
+```
+
+Requests sent there are tagged `untrusted_route: routed`. A request for one named model goes to it; it and a request
+none of the models can take (none at the task's level, or all out of budget or down) are tagged `untrusted_route:
+unavailable` and routed as before: this never stops an agent. `meritorder_untrusted_routes_total` counts both by team,
+and Reports → Security shows them. It doesn't need shadow mode: the session's mark is recorded either way
+(`screen_untrusted`). Pair it with `tool_calls: after_untrusted` to hold back the risky calls an injection would make.
+
+### Secrets
+
+Keys and passwords end up in conversations: a `.env` an agent read, a connection string pasted into a prompt, a token in
+a command's output. Per team, `screening.secrets` decides what reaches the provider ([decision 79](09-decisions.md)):
+
+| Setting | What happens |
+|---|---|
+| `off` (the default) | Sent as they are; shadow screening still records `secret_in_prompt` and `secret_in_tool_call` |
+| `redact` | Each secret is replaced with a marker before the request is routed or sent: `[REDACTED:github:1a2b3c4d]` |
+| `block` | A request whose new messages (after the model's last turn) carry one is refused with a 400 that says what kind and where (`github in a tool result`), never the secret; one already in the history is redacted |
+
+What's looked for, in the system prompt, every message's text, tool results and tool calls (the whole history, every
+turn), embedding inputs, `count_tokens` and batch requests:
+
+- provider-prefixed keys: Anthropic, OpenAI, GitHub, AWS access key ids, Google, Slack, GitLab, Stripe live keys, Hugging
+  Face, npm, Merit Order keys, SendGrid;
+- private key blocks (the whole block);
+- the password in a database or queue URL (`postgres://app:…@db`: only the password is replaced);
+- JWTs; Azure storage account keys and SAS signatures;
+- any of these inside base64 (a Kubernetes Secret's data, a basic-auth header): the whole encoded run is replaced;
+- a value assigned to a name like `password`, `secret`, `api_key` or `access_token` that looks random: at least 12
+  characters, 3 bits of entropy each, and not a placeholder (`changeme`, `${VAR}`, `os.environ[…]`, `xxxx`).
+
+The marker's hex is the start of the secret's SHA-256, so the same secret gets the same marker on every turn and every
+gateway: the conversation's bytes don't change turn to turn and the prompt cache keeps hitting, and the model can still
+tell two keys apart. A marker the model repeats is left as it is. Thinking blocks (their signature covers their text),
+images, documents and encrypted reasoning aren't changed.
+
+Requests carrying a secret are tagged `screen_redacted` (the kinds, joined with `+`); `meritorder_secrets_redacted_total`
+counts them by kind and team (a secret in the history counts on each request that carries it), and
+`meritorder_secrets_blocked_total` the refused requests. Scanning takes about 1.5 ms a turn for a 500 KB agent
+conversation (a text already scanned is remembered by its digest) and up to 15 ms the first time a session's history is
+seen; `meritorder_secret_scan_seconds`.
+
+`block` stops a conversation until the person takes the secret out or rewinds past it; `redact` never stops anyone and
+is the one to start with. Not covered: responses (a key the model writes goes back to the client as it is), and the
+MCP gateway, which has its own setting (`mcp.secrets`).
+
+## Security audit
+
+Screening's rules see the shape of an attack, not whether the content was one. Per team (`audit`, off by default, a
+monthly cap required), a cheap model checks a sample (5%) of the untrusted content the team's agents read (web fetches
+and searches, untrusted MCP servers, `meritorder ocr`) for prompt injection, in the background, as
+`security-audit:<team>` (ledger tag `judged_label: audit`). **The sampled content goes to that model**; only its verdict
+is kept (`audit_samples`: team, tool, whether it held an injection, a short label, whether the request also had a risky
+call after untrusted content, cost). Nothing is added to the request ([decision 83](09-decisions.md)).
+
+```yaml
+teams:
+  platform:
+    audit: {enabled: true, sample_rate: 0.05, max_usd_month: 10}
+```
+
+**Reports → Security** (`GET /v1/reports/security`; admins and finance every team, team leads theirs) puts it together:
+requests by screening finding, requests in sessions that read untrusted content, secrets redacted (and written by
+models), tool calls held back, moderation's categories, the audit's injection rate per team, and each team's settings.
+
+## Moderation
+
+Per team, `moderation.mode` has OpenAI's moderation endpoint (`omni-moderation-latest`, free with an OpenAI key, through
+the `openai` backend) read the prompt that starts each task: what a person wrote, not tool results
+([decision 82](09-decisions.md)).
+
+| Mode | What happens |
+|---|---|
+| `off` (the default) | No check |
+| `shadow` | The check runs beside the model call and adds nothing to the request; the ledger records what it flagged (`moderation: flagged:violence+harassment`) |
+| `route` | Routing waits for it, at most `wait_ms` (800); a flagged task goes only to `safe_models` (globs; default `claude-*`, `gpt-*`) for every request of the task, and is refused if none of them can take it |
+| `refuse` | A flagged task gets a 400 naming the categories |
+
+A check that fails or doesn't come back in time lets the request through as it would have gone, tagged `moderation:
+failed` or `late`. `meritorder_moderation_total` counts outcomes by team. Only the categories are kept. Set `backend` to
+another OpenAI-format backend that serves `/moderations` (Azure OpenAI doesn't), and `model` for another version.
+
+```yaml
+teams:
+  support-bots:
+    moderation: {mode: route, safe_models: ["claude-*"]}
+```
+
+## MCP gateway
+
+Agents use MCP servers for their tools: GitHub, an issue tracker, internal docs. Through the gateway, each server is
+registered once, with the organization's credential for it, and people connect to `/mcp/<server>` with their Merit
+Order key, as they do for models. The same people, teams and roles apply, and every tool call is logged
+([decision 75](09-decisions.md#75-an-mcp-gateway-servers-registered-once-reached-with-a-merit-order-key-tools-pinned)).
+
+```yaml
+mcp:
+  servers:
+    github:
+      url: https://api.githubcopilot.com/mcp/
+      description: GitHub, as the org's app
+      auth: {type: api_key, value_env: MERITORDER_MCP_GITHUB}   # the gateway's credential; never the caller's key
+      pinning: enforce                 # a changed tool is hidden until an admin approves it
+    linear:
+      url: https://mcp.linear.app/mcp
+      auth: {type: forward}            # each person's own token, sent in x-meritorder-mcp-authorization
+      untrusted_content: true          # issues are other people's words (request screening marks the session)
+  log_days: 90                         # how long the tool-call log is kept
+teams:
+  web:
+    mcp:
+      servers: ["*", "!github"]        # which servers the team may use
+      tools: ["*", "!linear/delete_*"] # which tools, as server/tool globs
+      calls_per_minute: 120            # each person's tool calls, across servers
+      tool_limits:                     # each person's calls of particular tools (a call counts against each limit it matches)
+        - {tools: "linear/create_*", calls: 20, per: hour}   # per: minute, hour (default) or day
+      secrets: block                   # keys in tool arguments and results: off, shadow (default) or block
+```
+
+**Connecting an agent.** The console's Tools page shows each server's commands. Agents sign in in the browser, as the
+person, so nobody pastes a key ([Signing agents in](#signing-agents-in)). Claude Code:
+
+```bash
+claude mcp add --transport http github https://gateway.example.com/mcp/github
+claude mcp login github        # or /mcp in a session
+```
+
+Codex:
+
+```bash
+codex mcp add github --url https://gateway.example.com/mcp/github   # signs in when it finds the gateway asks for it
+codex mcp login github
+```
+
+Scripts and CI send a Merit Order key instead: `--header "Authorization: Bearer $MERITORDER_API_KEY"` for Claude Code, or
+in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.github]
+url = "https://gateway.example.com/mcp/github"
+bearer_token_env_var = "MERITORDER_API_KEY"
+```
+
+`GET /v1/mcp/servers` lists the servers the caller's team may use. Name a server in the agent as it's named here, so
+request screening recognizes its tools (`mcp__<server>__<tool>`).
+
+**How the gateway signs in to a server** (`auth.type`):
+
+| Type | What the server gets |
+|---|---|
+| `api_key` | The gateway's own credential, from `value_env` (a saved configuration may read only `MERITORDER_MCP_*`) or `value_file`; in `header` (default `Authorization: Bearer`) |
+| `forward` | Each person's own credential for that server, which their agent sends in `forward_header` (default `x-meritorder-mcp-authorization`) and the gateway sends on in `header` |
+| `none` | Nothing: an internal server on a private network |
+
+The caller's Merit Order key is never sent on, as MCP's authorization rules require. When a server refuses the
+gateway (401 or 403), the agent gets a 502 that says so, not a 401 that would look like its Merit Order key was wrong.
+
+**What the gateway checks.**
+
+* **Who may use what.** Tools a team may not use are left out of its tool lists, and calls to them are refused.
+* **Pinned tool definitions.** The first time a tool is listed, its name, title, description, schemas and annotations
+  are hashed and kept. A server that later changes a tool (the "rug pull", where a description is rewritten to steer
+  the agent) is recorded as `changed`. With `pinning: enforce` the changed tool is hidden, and calls to it refused, until
+  an admin reviews the old and new definitions on the Tools page and approves the new one; with `new_tools: hold`, a
+  tool first seen waits for approval too. `pinning: shadow` (the default) records and changes nothing.
+* **Descriptions that address the model** (`<IMPORTANT>`, "don't tell the user", paths like `~/.ssh`), and hidden
+  Unicode in them, are flagged on the Tools page.
+* **Keys** (the same patterns as request screening) in a call's arguments or a tool's result. With `secrets: block`, a
+  call whose arguments carry one is refused, and one in a result is replaced with `[key removed by Merit Order: <kind>]`.
+* **A per-person limit** on tool calls a minute.
+* **Sessions.** A server's session ID is bound to the person who opened it; anyone else presenting it gets a 404.
+
+A refused call comes back as a tool result with `isError: true` and the reason, so the agent can read it and tell the
+person, rather than as a protocol error.
+
+**What's kept.** Every tool call is logged: when, who, which server and tool, how it went (ok, tool error, failed,
+refused), how long it took, sizes, and the kinds of anything noticed. Never the arguments or the results. Admins see
+every team on the Tools page; team leads see their own team's calls. `meritorder_mcp_calls_total`,
+`meritorder_mcp_findings_total` and `meritorder_mcp_call_seconds` carry the same for alerts.
+
+**Transport.** MCP's Streamable HTTP (2025-03-26 and later): POSTs answered with JSON or an event stream, the GET
+stream for the server's own messages, and DELETE to end a session. Messages pass through as they are, except tool
+lists, tool calls and tool results. Servers that only speak stdio need a bridge that serves them over HTTP.
+
+#### Signing agents in
+
+An agent that connects without a key gets a 401 whose `WWW-Authenticate` names the gateway's protected-resource metadata
+(RFC 9728), and signs in with OAuth 2.1, as MCP's authorization rules describe ([decision 85](09-decisions.md)):
+
+1. It reads `/.well-known/oauth-protected-resource/mcp/<server>` and `/.well-known/oauth-authorization-server`, and
+   registers itself at `/oauth/register` (dynamic client registration). Nothing is stored: the registration (the
+   agent's name and redirect URIs) is the `client_id` itself.
+2. It opens the person's browser at `/oauth/authorize`, which sends it to the console. The person signs in there as
+   usual (password or SSO) and sees which agent is asking, for which team, and where it returns to; **Allow** or
+   **Deny**.
+3. The agent trades the code for tokens at `/oauth/token` (PKCE with S256, required): an access token that lasts an hour
+   and a refresh token, replaced on each use. The sign-in ends `auth.agent_sign_in_days` (30) after it was approved; the
+   agent then asks the person to sign in again.
+
+What a sign-in may do: call every MCP server and tool the person's team may use, as the person, with the same checks
+and logs as a key. It acts as the person's record does now (moving them to another team moves it), at most with the
+role they had when they approved it. It can't call models: the tokens (`mo-mcp-…`) work only on `/mcp/<server>`.
+
+What ends it: **Sign out** under My usage (Agents signed in to MCP servers), `claude mcp logout` (which revokes it at
+`/oauth/revoke`), disabling the person, a new password or two-factor change, or an admin's reset. `codex mcp logout`
+only deletes Codex's own copy of the tokens; the sign-in stays listed under My usage until it's signed out there or
+ends. Tokens are stored only as hashes.
+
+Limits: redirect URIs must be loopback (`http://localhost`, `127.0.0.1` or `[::1]`, any port), so the code only ever
+reaches a program on the person's own computer; Claude Code and Codex both listen there. Web clients that need an
+`https` redirect (claude.ai's connectors) aren't accepted. A console opened with an API key can't approve a sign-in; the
+person signs in with their password or SSO.
+
+**Not yet.** The gateway signing in to servers with each person's OAuth tokens, and one endpoint that joins several
+servers' tools.
+
+Servers are registered on the console's Configuration page (MCP tab), and each team's access is set in its settings
+(Teams tab, "MCP servers through the gateway"). Both are saved to the configuration and applied within seconds.
+
+## What agents bring: their own MCP servers, tools and skills
+
+Agents also load MCP servers and skills on the person's machine, which the MCP gateway never sees. Every model request
+carries what the agent offers the model, though, so a team's `agent_tools` can limit it there, for Claude Code, Codex
+and pi ([decision 76](09-decisions.md#76-what-agents-bring-limited-in-their-model-requests)):
+
+```yaml
+teams:
+  web:
+    agent_tools:
+      mode: enforce                    # off (default), shadow (list and tag, change nothing) or enforce
+      mcp_servers: ["*", "!personal-*"] # MCP servers by the name the agent gives them
+      gateway_mcp_only: false          # true: only servers reached through this gateway that the team may use
+      tools: ["*", "!WebFetch"]        # the agent's other tools, by name, any case
+      skills: ["*", "!deploy-prod"]    # skills by name; [] or ["!*"]: none
+```
+
+The console sets the same on Configuration → Teams → the team → "What agents bring". With the mode on, the Tools page
+lists what each team's agents offer (MCP servers, tools, skills), when each was last seen, and whether the policy
+leaves it out, so you can choose from what's in use.
+
+**How each agent names them.**
+
+| | Claude Code | Codex | pi |
+|---|---|---|---|
+| MCP tools | `mcp__<server>__<tool>`, also listed by name for ToolSearch (the list and what ToolSearch loads are filtered too) | the same (flat, or a `mcp__<server>__` namespace; both are filtered) | none built in |
+| Skills | a reminder listing `- name: description`, run with the `Skill` tool | `<skills_instructions>`, `### Available skills`, `- name: description (file: …)`; `skills.read` for packaged skills | `<available_skills>` with `<skill><name>…</name>…</skill>`, read with `read` |
+| Other tools | Bash, Read, Edit, Write, WebFetch, Task… | shell, apply_patch, web_search… | read, bash, edit, write |
+
+**What enforce does.** Tools that aren't allowed are left out of the request's tool list (and a `tool_choice` naming
+one goes back to auto), and out of Claude Code's list of deferred tools and what its ToolSearch returns, so they can't
+be found and loaded later; skills that aren't allowed are taken out of the agent's skill list; with no skill allowed, the
+tool that runs skills goes too. Everything else in the request is untouched. The same request gets the same result
+every turn, so the prompt cache's prefix doesn't change; only changing the policy mid-session does, once. Requests
+with something left out are tagged `agent_tools=removed:<n>` (shadow: `would_remove:<n>`), and
+`meritorder_agent_tools_removed_total` counts it by team and kind.
+
+**What it can't do.** It limits what an agent is offered, not what a person can do on their own machine: a skill the
+person names themselves (`/skill`, `$skill`) reaches the model as their own message, an agent can still read a skill's
+file with its file tools, and an MCP server named like an allowed one passes. To make sure agents only use your
+servers, combine `gateway_mcp_only` with what the agent's managed settings enforce on people's machines (Claude Code's
+managed settings, Codex's `requirements.toml`, pushed by an MDM; see each for which MCP and skill controls it has). Codex's tool search, which loads MCP tools later in a
+conversation, is filtered for backends that don't speak the Responses API; a Responses backend gets tool search's
+results as they came. Tested live with Claude Code and Codex (22 Nov 2026); pi's format is tested from its source.
 
 ## People and teams
 
@@ -499,6 +1003,21 @@ flowchart TD
   against every budget, and the ledger tags them `explore` and `explore_from`.
 - Alerts go out at 80% and 100%; at 100% requests are refused with a 429 that says which budget
   was reached.
+- **Stepping down instead** (opt-in per team, `budget_step_down`, [decision 74](09-decisions.md#74-cheaper-models-as-a-budget-runs-out-not-only-a-refusal-at-100)):
+  once any budget that applies to a request (the organization's, the team's, the person's, the session's) is `at`
+  spent (80% by default), new `auto` and tier tasks go to models at `level` (1 by default) at most, even above a
+  client's `X-Route-Floor`. A named model is served as asked, and a task already under way keeps its model (moving it
+  would throw away its prompt cache). The ledger tags those requests `budget_step_down` (the level), so Breakdown → Tag
+  shows what stepping down covered. At 100% requests are refused as before, unless `grace_share` lets stepped-down
+  requests go on past the team's and the person's budgets by that share (0.1: 10% more); the organization's budget and
+  `max_session_usd` stay hard limits.
+
+  ```yaml
+  teams:
+    platform:
+      budget_usd_month: 5000
+      budget_step_down: {at: 0.8, level: 1, grace_share: 0.1}
+  ```
 - Policy lives alongside budgets, per team: `allowed_models` and `allowed_backends`, glob lists
   with `!` exclusions. For example `allowed_backends: ["*", "!deepseek"]` keeps a team's requests off
   the `deepseek` backend (DeepSeek's own API).

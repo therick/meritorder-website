@@ -72,6 +72,12 @@ What we decided, why, and what would make us revisit it. Newest decisions go at 
 | 66 | An unknown price is refused, not served free; spend counters checked against the ledger, Redis without persistence | Accepted |
 | 67 | A failure costs what the request puts at stake: the person's cost scaled by level and size; the tie band and move margin on money | Accepted; amends 62 |
 | 68 | Contributions under a CLA: a license grant to Espeto LLC, not an assignment; signed on the pull request through an in-repo workflow | Accepted; replaces the DCO in 55 |
+| 69 | People sign in to the console with an account (a password here, or SSO), not a pasted key; keys are for harnesses and services | Accepted |
+| 70 | Attribution is tags: Claude Code's agent labels recorded as tags, 32 tags a request, and a capabilities answer for services | Accepted |
+| 71 | Request screening starts in shadow, with fixed rules on what agents do, not a detector | Accepted |
+| 72 | Named tiers, a route listing, and a caller's data policy | Accepted |
+| 73 | Two-factor sign-in for local accounts: authenticator codes and recovery codes | Accepted |
+| 74 | Cheaper models as a budget runs out, not only a refusal at 100% | Accepted |
 
 **Still open:** an embedding feature source for the learned router (decision 44). Judged labels are built (decision 52),
 opt-in per team, and tested only against mocks.
@@ -2014,3 +2020,474 @@ rotate, for no gain while the signatures branch is open.
 
 **Revisit if:** a company wants to contribute (then write the Corporate CLA), Espeto LLC's role changes (a foundation
 or a new company would need the agreements carried over or re-signed), or GitHub offers CLA signing itself.
+
+## 69. People sign in to the console with an account (a password here, or SSO), not a pasted key; keys are for harnesses and services
+
+**Why:** Until now the console's only sign-in was an API key pasted into a box, which the browser then kept in
+`localStorage`. That fits a first setup, not a team. A key in `localStorage` is readable by any script that runs on the
+page and works everywhere the key does, not only in the console. Signing out only forgot it in one browser. And a
+small team with no identity provider had no way for people to sign in as themselves: an admin had to mint and hand
+out keys. Merit Order has to work for both ends: a few people running it on one machine, and an organization with
+Entra or Google and SCIM (decision 8).
+
+**How:** Two kinds of credential, each for what it's good at.
+
+- **People sign in to the console** and get a session: a random token in an `HttpOnly`, `SameSite=Strict` cookie
+  (`Secure` over HTTPS), stored on the gateway only as its SHA-256 hash (`console_sessions`). It lasts
+  `auth.session_hours` (12 by default). Each request reads the person's record as it is now (at most a minute old,
+  like keys), so moving, demoting or disabling someone applies to their sessions too. Signing out ends the session on
+  the gateway.
+- **Local accounts**, for teams without an identity provider: an email address and a password, kept as a scrypt hash
+  (N=2^17, r=8, p=1, OWASP's setting; `hashlib`, so no new dependency) in `local_credentials`. People join by a
+  one-time invite link an admin or team lead makes on the People page (or `meritorder accounts create --link`); the
+  same rule as for keys decides who may invite whom. An admin's reset link replaces a forgotten password and ends the
+  person's sessions; changing your own password ends your other sessions. Passwords need 12 characters
+  (`auth.local.min_password_length`) and no composition rules, as NIST SP 800-63B advises. Failed sign-ins are limited
+  per address (10 in 15 minutes) and per client (30 a minute), a wrong address answers exactly like a wrong password,
+  and at most four hashes run at once so a burst can't take the gateway's memory. `auth.local.enabled: false` turns
+  passwords off where everyone must use SSO.
+- **Keys are for machines**: harnesses, CI, services and Blackstart. The console still takes one ("Sign in with an
+  API key instead"), but the gateway trades it for a session tied to the key (`key_hash` on the session), so the
+  browser never stores it and revoking the key ends the session. A console that kept a key in `localStorage` from
+  before trades it for a session once and deletes it.
+- **The first admin** of a new install: `meritorder accounts create you@example.com --role admin` asks for a password,
+  or the setup key (`MERITORDER_DEV_KEY`, `MERITORDER_BOOTSTRAP_ADMIN_KEY`) signs in once to invite people. The setup
+  key keeps working until it's taken out of the environment; the docs say to do that outside a laptop. (A console
+  banner warning about it was tried and dropped: on a laptop the dev key is wanted, and the banner was noise.)
+- **Cross-site requests:** the cookie is sent by the browser on its own, so a request made with it that changes
+  something must carry the console's `x-meritorder-console` header and, when the browser names an `Origin`, come from
+  the gateway's own host. No other site can send that header (the gateway allows no cross-origin requests), and
+  `SameSite=Strict` already keeps the cookie off requests started from other sites. `/auth/login` and the other
+  `/auth` changes need the header too. Requests with a key in the `Authorization` header are unaffected: harnesses
+  never see the cookie, and the proxy's APIs (`/v1/chat/completions`, `/v1/messages` and the rest) don't accept it.
+- `GET /auth/session` answers 200 whether or not the browser is signed in, so a signed-out console logs no error.
+
+- **SSO in the browser**: a "Sign in with Microsoft / Google / your organization" button, for any OIDC provider, using
+  the authorization-code flow with PKCE (S256), a nonce, and a single-use state kept in Redis for ten minutes. A
+  short-lived `SameSite=Lax` cookie ties the provider's answer to the browser that started it, so a link someone else
+  started can't sign you in as them. The ID token is checked as the device login's is (decision 8), with the browser
+  client as its audience, and the person's record is created or refreshed from the same mappings; a disabled person
+  is refused. Entra uses the same app registration (a Web redirect URI with a secret, or a public Mobile and desktop
+  one); Google needs a separate Web application client, because its device client can't do this flow.
+  `auth.local.enabled: false` makes SSO the only way in for people.
+- **`meritorder login`** keeps the device-code flow where SSO is set up (no redirect URI on the laptop needed) and
+  asks for the email address and password where it isn't, or with `--password`; either way it saves a short-lived key.
+
+**After a security review** (19 Nov 2026), before any release: passwords and links only for accounts invited by email
+(an SSO person or a key-only person never gets a password, so the identity provider and key revocation stay the way
+out); a team lead's link checks, when it's used, that the person is still on the lead's team with the user role, and
+the password it sets (and the sessions it opens) act at most as a user, so a later promotion doesn't promote whoever
+chose it; changing someone's team, role or access withdraws their open link; a reset or change revokes the keys
+`meritorder login` got with the old password; each sign-in attempt counts before the hash, so parallel attempts can't
+pass the limit; link tokens travel in request bodies, not URLs; the provider's error text never reaches the console,
+only its error code; the session cookie is `__Host-` over HTTPS; at most 64 sign-ins wait for a hashing slot.
+
+**Not chosen:** Keep the key in `localStorage` and add password sign-in beside it: two ways in, and the weaker one
+stays. A JWT in the cookie instead of a server-side session: it can't be ended at sign-out or when someone is
+disabled without a lookup anyway, and a lookup is what a session is. argon2id: the better hash on paper, but a native
+dependency for every install; scrypt at OWASP's setting is the stated alternative and ships with Python.
+Composition rules (a digit, a symbol): NIST advises against them; length and a rate limit do more. Email for invites
+and resets: Merit Order would need an SMTP setting and a sender reputation; the person who makes a link sends it.
+Two-factor for local accounts in this change: an organization that needs it has SSO, where its identity provider
+already enforces MFA; TOTP or passkeys for local accounts can follow. SAML: most identity providers speak OIDC, which
+the gateway already verifies; SAML can come if someone needs it.
+
+**Revisit if:** people want two-factor on local accounts (TOTP or passkeys), someone needs SAML, sessions should be
+listed and ended per device, or invites should send email.
+
+## 70. Attribution is tags: Claude Code's agent labels recorded as tags, 32 tags a request, and a capabilities answer for services
+
+**Why:** Two kinds of caller want cost split finer than a person and a team. Claude Code runs subagents and side
+requests in one session, and people want to know which of them cost what. Services built on the gateway, Blackstart
+first, attribute every call to an org, project, story, run, step and subagent role, keep their own cost ledger and
+reconcile it against ours; Blackstart's facade asks the upstream at connect what it offers (a capability handshake).
+
+**How:** No new mechanism: tags already reach the ledger, every report and every export.
+- Claude Code's labels become tags: `x-claude-code-agent-id` → `cc_agent`, `x-claude-code-parent-agent-id` →
+  `cc_parent_agent`, and with its hint headers (which `meritorder setup claude-code` turns on)
+  `x-claude-code-agent-type` → `cc_agent_type` and `x-claude-code-request-class` → `cc_request_class`. The client's
+  `X-MeritOrder-Tags` and the key's tags win over them, as the key's win over the client's. Routing already used the
+  request class to cap side requests (`routing.request_class_levels`); this adds the record.
+- A request may carry 32 tags instead of 10: Blackstart's attribution alone is about eleven fields.
+- `GET /v1/capabilities` (any key) answers what Blackstart's handshake reads: usage in every response; cost in the
+  `x-meritorder-cost-usd` header on replies that aren't streamed, and for streams a lookup by request id or tag; the
+  tags header and its limits; `x-session-id` for cache affinity; the embedding models; `/readyz`. Route listing with
+  providers, prices and retention, and enforcing a caller's data policy, are stated as not offered, so the facade
+  falls back as its contract says.
+
+**Not chosen:** A separate attribution header or a JSON body field (`metadata`): a second way to say what tags already
+say, and Blackstart's facade strips caller metadata anyway. Cost for streams in a final SSE event: an extra event can
+break strict clients; the ledger lookup works for every format. Making the `cc_` tags reserved: a client that wants
+other names for them should be able to set them.
+
+**Revisit if:** Blackstart needs route listing or data-policy enforcement from the gateway (then a routes endpoint with
+providers, prices and retention flags), streamed cost is needed inline, or 32 tags isn't enough.
+
+## 71. Request screening starts in shadow, with fixed rules on what agents do, not a detector
+
+**Why:** The planned request-security layers (secret scanning, normalization, injection signals, moderation, audit)
+needed an order and a first step. Research on what works against agent attacks (19 Nov 2026) found that prompt-injection
+detectors are weak as gates: the best detector on one benchmark caught 2% of AgentDojo injections at a 1% false-positive
+rate, several flagged about a third of ordinary tool output, and adaptive attacks beat most published defenses more
+than 90% of the time. Character tricks (emoji and Unicode tag smuggling) evaded every guardrail one study tested. What a
+gateway does have is a view of every tool call before the agent's next turn, and real incidents (DNS exfiltration in
+Claude Code, a malicious MCP config write in Cursor, markdown image leaks) have shapes fixed rules can see.
+
+**How:** `screening.py`, per team (`screening.mode`: `off` by default, or `shadow`), on the messages new since the
+session's last turn, as outcomes.py reads them: hidden Unicode (tag characters, bidi overrides, zero-width), keys with
+known prefixes in tool calls and in prompts, shell rules (download piped to a shell, uploads, DNS lookups with command
+substitution, credential reads, config writes), edits to agent, editor, hook, CI and shell configuration, image links
+with data in the model's text, and untrusted content (web fetch and search results) that marks the session so later
+risky calls also count as `after_untrusted`. Findings are ledger tags (`screen`, `screen_untrusted`, reserved) and
+`meritorder_screening_findings_total`; only kinds and counts, never content. Shadow first so its false-alarm rate is
+measured on real traffic before anything blocks.
+
+**Not chosen:** A hosted injection detector in the request path: the numbers above, plus latency and sending every
+tool result to another provider; it may come as a sampled, asynchronous audit. A local classifier (Prompt Guard and
+the like): the owner's rule is no local model in the request path. Entropy rules for secrets: agent traffic is full of
+hashes and base64, so they'd mostly be noise. Blocking from day one: a rule that's wrong blocks real work, and nobody
+yet knows how often these are wrong here. Spotlighting or encoding tool results: it would break agents' verbatim edits
+and the prompt cache.
+
+**Revisit if:** shadow data shows a kind is rarely wrong (then block it, holding back the tool call while text still
+streams), a hosted detector shows good numbers on agent traffic, or encodings (base64, hex) start hiding the shapes.
+
+## 72. Named tiers, a route listing, and a caller's data policy
+
+**Why:** Blackstart asks for a tier (`frontier`, `standard`, `cheap`, `embed`), never a model, and expects the gateway to
+own what each tier sends to. Its data policy decides which providers may receive which classes of data, and whether
+only zero-retention endpoints may; it needs to see where each tier can send data and to have the gateway keep a request
+to what the policy allows. `GET /v1/capabilities` (decision 70) reported both as missing, so Blackstart would have
+treated every route's provider as unknown.
+
+**How:**
+- `tiers` in the config: a chat tier is `auto` at a fixed level (frontier 5, standard 3, cheap 1 by default), the task
+  from the request unless the tier sets one; a fixed tier or an embedding tier is one model (by default the cheapest
+  priced embedding model). A model's own name wins over a tier's. The ledger keeps the tier's name as the requested model.
+- Each backend has a `provider` (from its address unless set) and the operator's `zero_retention` and `trains_on_data`
+  from their agreement; unset is unknown, never guessed. Your own GPUs are zero-retention by nature.
+- `X-MeritOrder-Allowed-Providers` and `X-MeritOrder-Zero-Retention: required` on a request leave out routes the policy
+  forbids, for chat and embeddings; nothing left is `403 data_policy` with each route's reason.
+- `GET /v1/routes` lists each tier's candidate models, each route's provider, price, data facts (with their source) and
+  whether it's available now, within the caller's team's allowed models and backends.
+
+**Not chosen:** Guessing retention from the provider (it depends on the contract: Anthropic and OpenAI offer zero data
+retention only by agreement). A policy stored in the gateway per team: the caller already has one, and passing it per
+request keeps one source of truth; a team setting can come later. Tiers as model aliases: an alias names one model,
+and a tier's point is that the gateway chooses.
+
+**Revisit if:** callers want policy per team in the gateway, data classes need different providers within one request,
+or providers publish machine-readable retention terms.
+
+## 73. Two-factor sign-in for local accounts: authenticator codes and recovery codes
+
+**Why:** Decision 69 left two-factor for later: an organization with SSO gets it from its identity provider, but a small
+team on local accounts had only passwords.
+
+**How:** Authenticator-app codes (TOTP, RFC 6238: SHA-1, 6 digits, 30 seconds, one step of drift either side), turned on
+by each person from the account menu, confirmed with a first code, and asked for at every password sign-in, in the
+console and in `meritorder login`. Each step's code works once (a two-minute Redis key). Ten one-time recovery codes,
+stored as hashes, are shown when it's turned on. A reset link keeps two-factor on, so holding a link isn't enough to
+take an account over; a lost device means a recovery code or an admin's reset. The secret is sealed with
+`MERITORDER_AUTH_KEY` (AES-256-GCM, sealing.py, with the person's id as associated data) when it's set, and stored as
+it is otherwise: then whoever can read the database still needs the person's password, which is hashed. Turning it
+on ends the person's other sessions.
+
+**Not chosen:** Passkeys (WebAuthn) first: better against phishing, but they need a relying-party setup tied to the
+gateway's host name and a server library; they can come next. SMS or email codes: Merit Order sends neither, and SMS is
+the weakest second factor. A required `MERITORDER_AUTH_KEY`: one more secret before anyone can turn two-factor on; the
+password hash already stands between a database copy and a sign-in. The QR code comes from `qrcode-generator` (MIT, no
+dependencies), drawn as SVG squares so nothing is injected into the page.
+
+**Revisit if:** people want passkeys, or an organization wants two-factor required for everyone with a password.
+
+## 74. Cheaper models as a budget runs out, not only a refusal at 100%
+
+**Why:** A budget that's used up stops a team's agents mid-month with a 429. Most of their work would still get done on
+cheaper models, and other gateways (Cloudflare's, for one) move to them as a limit nears instead of refusing.
+
+**How:** `teams.<name>.budget_step_down` (off unless set): once any budget that applies to a request (the
+organization's, the team's, the person's, the session's) is `at` spent, new `auto` and tier tasks are capped at `level`
+(an explicit floor, above a client's `X-Route-Floor` too, and never explored up). A named model is served as asked: the
+client chose it. A task under way keeps its model until its next task, so its prompt cache isn't thrown away. Requests
+it covers are tagged `budget_step_down`. At 100% the refusal stays, unless `grace_share` lets stepped-down requests go
+on past the team's and the person's budgets by that share; the organization's budget and the session limit never bend.
+
+**Not chosen:** Stepping down named models too: a client that names a model has reasons (tools, format) the gateway
+can't see. Moving tasks already under way: the cache rebuild can cost more than the step saves. Grace by default: a
+budget should mean what it says unless the team decides otherwise.
+
+**Revisit if:** teams want named models stepped down to the nearest cheaper model, or a second step (level 2 at 80%,
+level 1 at 95%).
+
+## 75. An MCP gateway: servers registered once, reached with a Merit Order key, tools pinned
+
+**Why:** Agents get their tools from MCP servers, and each person wiring up each server with their own tokens leaves
+an organization with no record of what its agents call and no say over which tools they get. Other gateways (LiteLLM,
+Kong, Azure API Management, agentgateway) ship an MCP gateway; it was the largest gap in a survey of other gateways (November 2026). Tool
+traffic is also where the attacks that work against agents land: a server that rewrites a tool's description after
+it's been trusted (the "rug pull" Invariant's MCP-Scan pins against), descriptions that address the model, and keys
+sent to or returned by a tool.
+
+**How:** `mcp.servers` registers each server with the gateway's credential for it (or `forward`, each person's own),
+and `/mcp/<server>` proxies MCP's Streamable HTTP transport. Callers sign in with their Merit Order key, as for models,
+and the key is never sent on (MCP forbids passing a client's token through). A team's `mcp.servers` and `mcp.tools`
+globs decide what it sees and can call; tool lists are filtered rather than calls only refused, so the agent never
+plans around a tool it can't use. Each tool's definition is hashed when first seen (trust on first use); a change is
+recorded, and with `pinning: enforce` the tool is hidden and its calls refused until an admin approves the new
+definition, having seen both. `secrets: block` refuses calls whose arguments carry a key and replaces keys in results.
+A refusal is a tool result with `isError`, which the agent reads and can explain, not a protocol error. A server's
+session ID is bound to the person who opened it. Every call is logged without its arguments or results, like request
+screening keeps only kinds. Messages otherwise pass through unchanged, event streams included, so nothing the
+protocol adds later breaks.
+
+**Not chosen:** One endpoint joining every server's tools: it would make the gateway an MCP server with its own
+sessions and tool-name prefixes, while per-server endpoints keep each server's own behaviour. OAuth for agents: they
+already hold a Merit Order key, and the gateway's OIDC providers (Entra, Google) don't offer the dynamic client
+registration MCP clients expect. Brokering each person's OAuth tokens to servers: a token store and consent flows,
+worth it once teams need servers that act as each person and `forward` isn't enough. Running stdio servers in the
+gateway: running other people's code next to the gateway's credentials. A detector on tool results: as for request
+screening (decision 71), the fixed rules can be measured first.
+
+**Revisit if:** teams want one MCP endpoint for all their tools, or servers that need per-person OAuth. (Limits on
+particular tools were added on 30 Nov 2026: `mcp.tool_limits`, each person's calls of a server/tool glob a minute, an
+hour or a day, counted in Redis like `calls_per_minute`.)
+
+## 76. What agents bring, limited in their model requests
+
+**Why:** The MCP gateway (decision 75) covers servers registered with it, but agents also load MCP servers and skills
+from the person's machine, and teams asked to turn those off from Merit Order. The gateway never sees those servers'
+traffic, but every model request lists the tools the agent offers and, in its prompt, the skills it may use.
+
+**How:** A team's `agent_tools` names allowed MCP servers (by the agent's name for them), other tools and skills, as
+globs. The gateway reads them from each request in the three harnesses' own forms (Claude Code's and Codex's
+`mcp__<server>__<tool>` tools, Codex's namespaces, and Claude Code's list of deferred tools and what its ToolSearch
+loads; Claude Code's skill reminder, Codex's `<skills_instructions>`,
+pi's `<available_skills>`) and, in enforce mode, leaves out what isn't allowed before anything else reads the request.
+The result depends only on the request and the policy, so it's the same every turn and prompt caches keep hitting.
+shadow tags and lists without changing anything, as screening and pinning start. The Tools page lists what each
+team's agents offer, from a hash per team written at most every ten minutes per name.
+
+**Not chosen:** Refusing the request instead of filtering it: the agent would fail every turn rather than work without
+the tool. Rewriting the model's tool calls in responses: the agent runs them, so a call to a tool it was never offered
+doesn't happen. Stopping a person's own `/skill` or a file read of a skill: that's the person acting on their own
+machine, for the agent's managed settings to decide.
+
+**Revisit if:** the harnesses change how they name tools or list skills (the patterns are in agenttools.py and its
+tests), or a fourth harness needs supporting.
+
+## 77. OCR: Mistral's API, priced per page, routed like embeddings
+
+**Why:** Teams wanted to send a document and get its text back, through the gateway that already keeps their keys,
+budgets and data policy, with the detail a document model gives (boxes, tables, confidence, structured fields) when asked.
+
+**How:** `POST /v1/ocr` takes and returns Mistral's OCR API, the one LiteLLM's `/ocr` follows too, so existing clients work,
+with a multipart upload and a `text` field (and `Accept: text/markdown`) for the plain case. OCR models are a model kind
+of their own, routed as embeddings are (the named model's cheapest healthy backend, fallback, never another model), priced
+per page from LiteLLM's list, with the pages counted before sending where possible so the per-request limit holds.
+Agents use it through `meritorder ocr` from their shell, which works the same in Claude Code, Codex and pi, and its output
+counts as untrusted content for screening.
+
+**Not chosen:** OCR inside the gateway (Tesseract and the like): a model in the request path, and far behind current
+document models. Fetching documents from URLs in the gateway: it would reach addresses only the gateway can (SSRF); a URL
+goes to the provider as it is. An MCP tool for it: an agent would have to write the file into the tool call as base64,
+through its own output tokens, so a shell command that uploads the file is cheaper and faster. Vision chat models as an
+OCR engine: they work (Claude, Gemini and GPT read PDFs through `/v1/messages` already) but give no boxes or confidence and
+cost more per page; worth adding as a fallback engine if a team needs one.
+
+**Revisit if:** teams send OCR in bulk (Mistral's batch API takes `/v1/ocr` at half price, and the batch prices are already
+read), need another provider's document API (Azure Document Intelligence, Textract, Document AI: each needs a translator),
+or volume makes self-hosted OCR models on the GPUs worth it.
+
+## 78. Work types for reports: each task labeled once, by rules or a local embedding model
+
+**Why:** Reports said what was spent and on which models, not on what work. An organization running coding agents wants
+to know how much goes to bug fixes, tests, reviews or features, how hard those tasks turn out to be, and what the agents
+actually did, cheaply enough to run on every task and without keeping prompts.
+
+**How:** each task (a person's prompt and every request an agent sends to carry it out; the gateway already finds where
+one starts, sessions.is_task_boundary) is labeled once, when it starts, and every request of it carries the label as ledger
+tags: `task`, `work`, `work_by` and `work_did`, so every report that groups by a tag works on them, and Reports → Work
+counts tasks. Each team picks its classifier. The rules (the default) read the Claude Code subagent type, a slash
+command, then the prompt's wording, in the request path at no cost. The embedding classifier compares the prompt's
+embedding with each type's examples (the mean of the three closest); its embedding starts with the task and runs while the
+model answers, and the first answer waits for it at most 300 ms, so it adds no latency in practice. Its default model is
+Model2Vec's potion-base-32M on `meritorder embedder`: a static embedding table, no neural network, under a millisecond a
+prompt on one CPU core, free, and nothing leaves the machine; any embedding model the gateway routes works too (with
+text-embedding-3-small, about $1 per 100,000 tasks). On 29 prompts written for the test across 12 types, with no
+training, it named 79% right, potion-base-8M 72%, and the rules 55% (they left 11 as `other`); a small set, so the labels
+are how a real organization's figure is found. Labels from a cheap model, for a sample of task starts (off by default, with a
+required monthly cap), measure how often each classifier agrees, and teach the embedding classifier: each type keeps the
+sum of its labeled prompts' embeddings, and its score blends in their average as labels add up. What the agent did comes
+from its tool calls (edits by kind of file, test and build runs, git, ops tools, SQL, web reads), the same reading as the
+coding outcomes. Difficulty is two numbers: the level the rules gave (predicted) and the task's effort by its requests
+(easy, medium, hard), with the labeled level beside the predicted one.
+
+**Not chosen:** a model call on every task (an LLM labeling everything): a cost per task, latency or a queue, and prompts
+sent to another model for analytics. Storing prompts to classify them later: the gateway keeps no content (decision 5).
+A trained classifier head on stored embeddings: it needs each prompt's vector kept; a sum per type keeps nothing of any
+one prompt once a few are in. A local transformer model in the gateway: the request path stays free of models (the owner's
+choice for screening as well); the embedder is its own service, and a static model needs no GPU.
+
+**Revisit if:** the labels show a classifier agreeing less than about 70% for a type that matters; or tasks need
+relabeling after the fact (the ledger's tags are written once).
+
+**Added (30 Nov 2026):** types per team (`teams[].classification.types`), tried before the shared list; one with a shared
+type's name replaces it for that team. Not separate lists per team: most teams share most kinds of work, and reports
+compare teams by type name. The Work report reads ClickHouse when it's set up, like other tag breakdowns.
+
+## 79. Secrets in requests: redacted with a marker that's the same every turn, or new ones blocked
+
+**Why:** agents read `.env` files, print connection strings and paste tokens, and everything in the conversation goes to
+the provider, on every turn after. Shadow screening (decision 71) counted keys; teams asked for them not to leave.
+
+**How:** per team, `screening.secrets: redact` replaces each secret in what goes to the provider (system prompt,
+messages, tool results and calls, embedding inputs, `count_tokens`, batch lines) with `[REDACTED:<kind>:<8 hex>]` before
+anything else reads the request. The hex is the start of the secret's SHA-256, so the whole history is redacted the same
+way on every turn and every gateway: the bytes don't change turn to turn, so provider prompt caches keep hitting, and the
+model can tell two keys apart. `block` refuses a request whose new messages (after the model's last turn) carry one, and
+redacts the history. Patterns, not a model: provider prefixes, whole private key blocks, URL passwords (only the password
+replaced), JWTs, Azure keys and SAS signatures, and random-looking values assigned to a secret's name (12+ characters,
+3+ bits of entropy each, placeholders excluded). Each pattern runs only when its literal prefix is in the text, and a long
+text already scanned is remembered by its digest, so a 500 KB conversation costs about 1.5 ms a turn.
+
+**Not chosen:** reversible redaction (the gateway putting the real key back in the model's tool calls): it would make
+the gateway a store of secrets, and the model would then use keys it was never shown. Random markers: they'd change every
+turn and break the prompt cache. Blocking by default: a blocked secret stops the conversation until the person takes it
+out; redaction stops no one. A detector model: the request path stays free of models.
+
+**Revisit if:** secrets show up in responses (the model writing a key it read before redaction was on); teams need their
+own patterns; or generic assigned values flag too much on real traffic (`meritorder_secrets_redacted_total{kind=
+"assigned_secret"}` says how often).
+
+## 80. Risky tool calls are held back in the answer, not refused in the next request
+
+**Why:** request screening (decision 71) sees an agent's tool calls only when the agent sends their results, after it ran
+them. Blocking there is too late: the download has been piped into the shell. The only place a gateway can stop a call
+is the answer that makes it.
+
+**How:** per team, `screening.tool_calls` reads each answer in the backend's format before it's translated for the client
+(so one reader serves Claude Code, Codex and pi on any backend). A tool call is held until its arguments are complete
+(Anthropic: its content block's stop; Chat Completions: the finish reason), then checked with the same rules screening
+uses; a risky one is replaced with a short text saying what was held back and why, and an answer left with no call ends
+as a normal turn, so the agent stops and the person reads it. `after_untrusted` holds calls only once the session has
+read untrusted content, the shape of a prompt injection, where false alarms cost least; `always` holds every risky call.
+Text is never held, and with the setting off nothing is: the guard only counts secrets the model writes.
+
+**Not chosen:** refusing the whole answer (the agent would retry, or lose the turn's text); asking the person to approve
+(the gateway has no channel to them; Claude Code's own permission prompts do that, and this is the layer for agents run
+with them off); a detector model on untrusted results (that's the next step, as an option, not in the request path by
+default).
+
+**Revisit if:** `meritorder_tool_calls_blocked_total` shows the rules holding back calls people meant (they'd run them by
+hand, or turn it off). (Codex's `apply_patch` is read for the files it writes since 30 Nov 2026: decision 81.)
+
+## 81. Input normalization: base64 and hex decoded and read with the same rules
+
+**Why:** the simplest way past a pattern is to encode what it looks for: a key in a Kubernetes Secret's base64, a
+`curl | sh` as `echo … | base64 -d | bash`, a lookalike letter in a domain.
+
+**How:** runs of 24 or more base64 (standard or URL-safe) or hex characters are decoded, and kept only when they decode
+to text (UTF-8, 95% printable): hashes, ids and binary data decode to noise and are dropped, so no new false alarms come
+from them. The decoded text goes through the same rules (keys, hidden characters, the shell rules, as `encoded_<kind>`),
+and redaction replaces an encoded secret's whole run. Two new rules: decoding something into a shell (`decode_to_shell`),
+and words mixing Latin with Cyrillic or Greek letters (`homoglyph`). It adds well under a millisecond to a turn.
+
+**Added (30 Nov 2026):** runs of 8 or more percent-encoded bytes and of `\x`, `\u` or octal escapes, decoded the same way
+(`printf '\x63\x75...' | bash`, a URL whose query carries a command); and Codex's `apply_patch`, read for the files it
+adds, updates or moves to, so a patch to an agent's, editor's or shell's configuration, a git hook or a CI workflow is a
+`config_write` like an Edit or Write to it. A cheap count of `%` and `\` skips the new patterns in text without enough of
+them; a 200 KB tool result still decodes in a few milliseconds.
+
+**Not chosen:** ROT13, gzip and nested encodings: each adds false alarms for little gain; added when screening's numbers
+show a need. Redacting a percent-encoded or escaped secret (rare in practice; it's found and counted).
+
+## 82. Moderation: OpenAI's free endpoint on each task's first prompt; beside the call in shadow, before routing to act
+
+**Why:** a team serving people outside engineering (support bots, an internal assistant) wants to know when prompts ask
+for harm, and to send those only to models trained to handle them, without a guard model in the request path.
+
+**How:** per team, the prompt that starts a task (what a person wrote, never tool results) goes to OpenAI's moderation
+endpoint (`omni-moderation-latest`, free with an OpenAI key). In shadow it runs beside the model call, adding nothing,
+and the row records the categories. To act on it (route, refuse), routing has to know first, so it waits, at most
+`wait_ms` (800 ms; the endpoint usually answers in a few hundred), once per task: the result holds for the task's later
+requests. Route keeps a flagged task to `safe_models`; refuse refuses it. A failed or late check lets the request through,
+tagged: the check never becomes the reason work stops.
+
+**Not chosen:** moderating every request (agent turns are tool results, already the subject of screening), or tool
+results (other people's words, where moderation's categories mean little); a local classifier (the owner's choice: no
+model in the request path); refusing on a failed check (an outage at OpenAI would stop every team using it).
+
+**Revisit if:** teams need another provider's moderation (Azure AI Content Safety, Bedrock Guardrails), or want the
+check on responses too.
+
+## 83. A sampled audit of untrusted content, checked by a model after the fact
+
+**Why:** screening counts the shape of an attack (a risky call after untrusted content) and holds calls back, but can't
+say how often what agents read actually tries to steer them. A security team wants that rate per team, and the rest of
+the request-security layers' numbers in one place.
+
+**How:** per team, a share (5%) of the untrusted tool results the gateway already sees is kept in memory and sent, in the
+background, to a cheap model (auto at level 3) asking whether it holds instructions aimed at the AI; only the verdict
+and a short label are kept. Like judged labels, it's an internal client of the team, spending against its budget and a
+required monthly cap, tagged so no savings are claimed for it. Reports → Security joins it with the ledger's screening,
+redaction, held-call and moderation tags.
+
+**Not chosen:** checking every untrusted result (cost, and a model call per web fetch); checking in the request path (the
+owner's rule: no model there); a dedicated injection classifier (Prompt Guard and the like): published ones miss most
+attacks on agents and flag much ordinary content (decision 71), and a general model asked plainly is the better judge
+for a rate measured after the fact.
+
+**Revisit if:** the rate is high enough that teams want it acted on (holding back calls after untrusted content is the
+lever, decision 80), or the audit's verdicts and screening's disagree often.
+
+## 84. After untrusted content, route to the models that resist prompt injection best
+
+**Why:** the model that reads an injection decides most of what happens next. On AgentDojo's important_instructions
+attack with no other defense, Claude 3.5 Sonnet followed the injected instructions in 1.1% of attacks and GPT-4o in
+47.7%; Meta SecAlign's table has GPT-5 at 0.2% against GPT-4o's 20.4%. Every model does worse against an attacker who
+retries (Anthropic reports Opus 4.5 at 8% under a 100-attempt Best-of-N attack), and the harnesses differ, so the
+numbers aren't comparable, but the direction is consistent. Detectors, by contrast, catch little outside the benchmark
+they were tuned on (decision 71). `auto` already chooses the model, and screening already knows when a session has read
+untrusted content.
+
+**How:** per team, `screening.untrusted_models` (globs). Screening now runs before routing, so the request that carries
+a web page's text is the first one routed there. For `auto` and tiers, routing sees the team with only the models in
+both its `allowed_models` and this list; a session whose model isn't one is routed afresh, as when a conversation
+outgrows a model's context window. A request for one named model, or one no listed model can take, goes where it would
+have, tagged `untrusted_route: unavailable`: like moderation's failures, this never becomes the reason an agent stops.
+
+**Not chosen:** refusing what no listed model can take (agents would stop mid-task; the tag and metric show how often it
+happens); a robustness score per model in the catalogue (no benchmark covers current models comparably, so the owner
+names the models); re-appending the person's task after untrusted results ("sandwich"): it changes every request's
+tail, and gains little on the models this list would hold.
+
+**Revisit if:** `untrusted_route: unavailable` is common for a team (its list misses a level it needs), or a benchmark
+measures current models' injection robustness comparably enough to rank them in the catalogue.
+
+## 85. Agents sign in to the MCP gateway with OAuth, approved in the console
+
+**Why:** people sign in, they don't paste keys (decision 69), but MCP servers through the gateway took a Merit Order key
+in the agent's config: a long-lived secret that reaches models too, copied into a file. Claude Code and Codex both speak
+MCP's OAuth: on a 401 that names protected-resource metadata they register, open the browser, and refresh on their own.
+
+**How:** the gateway is its own authorization server for `/mcp/<server>` (`oauth.py`). Discovery per RFC 9728 and 8414,
+dynamic client registration (RFC 7591), authorization code with PKCE (S256 only), refresh, revocation (RFC 7009), and
+`iss` in the response (RFC 9207). The person approves in the console, signed in with a password or SSO. A sign-in is one
+row (`oauth_grants`): its access token (an hour) and refresh token (replaced on each use) as hashes, the person, and the
+role they had when they approved it. It acts like a key issued then: the person's record decides the team, may lower the
+role, and disabling them ends it. Its tokens work only on `/mcp/<server>`, never for models. It lasts
+`auth.agent_sign_in_days` (30) from approval, and ending a person's sessions (a new password, two-factor, a reset) ends
+it.
+
+**Not chosen:** a Merit Order key as the access token (one key row an hour per person, and a key reaches models);
+signed, stateless tokens (no key to sign with is always configured, and revoking one would need a list anyway); stored
+client registrations (open registration would let anyone fill a table; the name and loopback redirect URIs fit in the
+`client_id`); `https` redirect URIs (with loopback only, a code reaches only a program on the person's computer, so a
+link someone else made can't hand them the code); Client ID Metadata Documents (both agents fall back to registration;
+fetching a URL the client names is a server-side request to guard); a sliding lifetime (a stolen refresh token would
+never expire).
+
+**Revisit if:** teams want web clients (claude.ai's connectors) through the gateway, which need `https` redirects and an
+allow-list of them; or the per-person OAuth tokens for upstream servers (decision 75's next step) are built, which this
+sign-in would carry.

@@ -30,8 +30,8 @@ you send it real traffic.
 
 **Providers**
 - [ ] `scripts/smoke_providers.py` (plain, streaming, tool calls, embeddings, both formats) on every provider
-  other than OpenRouter, Anthropic and OpenAI: Bedrock, Foundry, Vertex AI (Claude and Gemini), the Gemini API,
-  Azure OpenAI, xAI, DeepSeek, Mistral, Moonshot, Z.ai and MiniMax.
+  not yet checked: Bedrock, Foundry, Claude on Vertex AI (quota), the Gemini API, xAI, DeepSeek, Moonshot, Z.ai and
+  MiniMax. Passed on 19 Nov: Mistral, Azure OpenAI, Gemini on Vertex AI.
 - [ ] Gemini with a key and on Vertex AI: `thinkingLevel`, thought signatures, mid-stream errors.
 - [ ] Anthropic prompt-caching savings checked against an invoice.
 - [ ] The Responses API's stored mode on OpenAI: an expired `previous_response_id`, earlier turns in
@@ -83,6 +83,9 @@ you send it real traffic.
 - [ ] A real coding session through pi.
 - [ ] A real Codex CLI session through the gateway over WebSocket, and `meritorder setup codex` against
   Codex's real config.
+- [ ] Claude Code signing in to the MCP gateway with OAuth (`claude mcp login`), refreshing, and signing out; and both
+  agents on a deployed gateway over HTTPS. Checked so far against a local gateway: Codex 0.167 (`codex mcp login`) and
+  the MCP TypeScript SDK 1.32's OAuth client.
 - [ ] A real Codex `apply_patch` session on Claude or Kimi: whether the models follow the grammar from the tool's
   description.
 
@@ -90,23 +93,33 @@ you send it real traffic.
 - [ ] Load against Redis and Postgres over a real network.
 - [ ] ClickHouse at hundreds of millions of rows, and on ClickHouse Cloud and replicated clusters.
 
-## Next: request security (planned)
+## Next: request security
 
-Planned, not built. Every layer is opt-in per team and starts in shadow mode: it reports what it would do before it
-acts.
+Every layer is opt-in per team and starts in shadow mode: it reports what it would do before it acts. Built so far
+(decision 71, team `screening.mode: shadow`): hidden Unicode, provider-prefixed keys in prompts and tool calls, risky
+tool calls (download piped to a shell, uploads, DNS exfiltration, credential reads, config writes), image links with
+data, and untrusted content (web fetches) marking a session, all recorded as tags and metrics. Each layer below is
+built; what's left is running them on real traffic, and the next steps noted in each.
 
-1. **Secret scanning on prompts.** API keys, tokens, private keys and database URLs found by pattern and entropy
-   rules, then redacted, blocked or alerted on, per team. Only the kind and position are recorded, never the value.
-   Responses are scanned too.
-2. **Input normalization.** Base64 and hex decoded; invisible Unicode (tag characters, zero-width, bidi overrides)
-   and mixed-script lookalikes flagged. Its results feed the other checks.
-3. **Prompt-injection signals in agent sessions.** Risky tool calls (sending data to a URL taken from untrusted
-   content, `curl | sh`, reading credential files) that follow untrusted content such as a web fetch are flagged or
-   blocked. Optional hosted injection detectors run only on untrusted tool results.
-4. **Parallel moderation.** OpenAI's moderation endpoint is called at the same time as the model, so it adds next
+The MCP gateway (decision 75) applies the same rules to tool traffic: tool definitions pinned, with changes held for
+an admin; keys in tool arguments and results recorded or blocked; per-team tool allow-lists and per-tool limits; agents
+signing in with OAuth, approved in the console (decision 85). Next there: per-person OAuth tokens for servers that act
+as each person, and one endpoint joining several servers' tools.
+
+1. **Secret scanning on prompts.** Built (decision 79, `screening.secrets`): keys, tokens, private keys, database
+   passwords and random-looking assigned values redacted with stable markers, or new ones blocked, per team. Next:
+   responses, as they stream.
+2. **Input normalization.** Built (decision 81): base64, hex, percent-encoding and `\x`/`\u`/octal escapes decoded and
+   read with the same rules; decode-and-run commands; invisible Unicode and mixed-script lookalikes flagged. Next, if
+   numbers show a need: ROT13, gzip, nested encodings.
+3. **Prompt-injection signals in agent sessions.** Built: risky tool calls in answers held back, always or after
+   untrusted content (decision 80, `screening.tool_calls`), and sessions that read untrusted content routed to the
+   models that resist injection best (decision 84, `screening.untrusted_models`). Not planned: hosted detectors in
+   the request path (decision 71: they catch little outside their benchmark); the audit (5) is where one would go.
+4. **Parallel moderation.** Built (decision 82, `moderation.mode`: shadow, route, refuse). OpenAI's moderation endpoint is called at the same time as the model, so it adds next
    to no latency. A flagged request goes only to models with strong safety training instead of being refused, or is
    refused if the team chooses.
-5. **Async audit.** A sampled review after the fact gives each team its rates of injection attempts and secret
+5. **Async audit.** Built (decision 83, `audit`; Reports → Security). A sampled review after the fact gives each team its rates of injection attempts and secret
    leaks, with nothing added to the request path.
 
 ## Later ideas
