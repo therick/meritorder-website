@@ -294,6 +294,18 @@ GPU chargeback, its cost at the model's API price, and its cost on the baseline 
 So far only OpenRouter's recorded costs have been compared with a real bill (by hand: they matched for every request).
 The other bill sources run against mocks.
 
+### What the work is: work types per task
+
+Each task (a person's prompt and every request an agent sends for it) is labeled once with what it asks for: a bug
+fix, tests, a review, a feature, docs, ops, data work and so on. Its requests carry the label, so spend splits by work
+type, and Reports → Work shows each type's tasks, cost per task, how many requests a task took (easy, medium, hard),
+its levels, and what the agents did (edited tests, ran the suite, ran a build). Each team picks the rules (free, in the
+request path), a local embedding model (Model2Vec on CPU through `meritorder embedder`: free, nothing leaves your
+machines, no added latency), any other embedding model, or off. A cheap model can label a small sample under a monthly
+cap, to show how often the classifier is right and to teach it. No prompt is kept: only the labels ([08](08-reporting.md#work-types)).
+On 29 prompts written for the test, the local model named 79% right with no training and the rules 55%; not yet run on
+real traffic.
+
 ## How it judges and routes
 
 ```mermaid
@@ -409,8 +421,10 @@ Built, and tested against mocks (decision 59, [03](03-routing.md#your-own-traffi
 
 - **Self-hosted.** Docker Compose or a Helm chart. Your keys, your network, your Postgres and Redis. The release workflow
   publishes signed multi-arch images when a version is tagged.
-- **Keys, SSO and SCIM.** Virtual API keys; Entra ID, Google Workspace or any OIDC provider, with group-to-team and
-  role mapping; SCIM provisioning; roles for users, team leads, finance and admins.
+- **Accounts, keys, SSO and SCIM.** People sign in to the console as themselves: with a password Merit Order keeps
+  (invited by link, for teams without an identity provider) or with SSO. Virtual API keys for harnesses and services;
+  Entra ID, Google Workspace or any OIDC provider, with group-to-team and role mapping; SCIM provisioning; roles for
+  users, team leads, finance and admins.
 - **Content isn't stored by default.** The ledger and the session table hold metadata: hashes, timestamps, token
   counts, costs. The exceptions are opt-in or explicit: the response cache, the Responses API's stored mode (per team,
   sealed, with a retention the team chooses), and batch files, held sealed until a provider or GPU takes them.

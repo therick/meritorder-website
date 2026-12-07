@@ -30,7 +30,8 @@ the same license, along with new images.
   install scripts are disabled (`ui/.npmrc`).
 - **Updates:** Renovate waits 7 days before proposing a new release, and CI runs
   `pip-audit` and `npm audit` on every change.
-- **Releases:** container images are multi-arch, signed with Sigstore cosign, and
+- **Releases:** container images are multi-arch, signed with Sigstore cosign (verify them as
+  in docs/07-deployment.md, "Verifying an image"), and
   published with an SBOM and build provenance.
 - **CI actions** are pinned to commit SHAs (Renovate updates them), so a moved tag can't
   change what runs in the release job that signs images.
@@ -39,6 +40,8 @@ the same license, along with new images.
   stores no prompt or response content unless you turn it on: the response cache,
   stored responses for the Responses API (sealed with `MERITORDER_RESPONSES_KEY`), and
   batch uploads held until they're submitted (sealed with `MERITORDER_BATCH_KEY`).
+  Console passwords are scrypt hashes; sessions, invite links and recovery codes are
+  stored as SHA-256 hashes; two-factor secrets are sealed with `MERITORDER_AUTH_KEY`.
 - **Secrets** never reach the database: provider keys come from the environment or
   mounted files, a stored configuration with a literal key is refused, and so is one
   that references a secret-looking variable outside the fields meant for secrets.

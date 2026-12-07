@@ -23,6 +23,7 @@ baseline_model: claude-sonnet
 include:
   - models-open.yaml
   - models-embeddings.yaml
+  - models-ocr.yaml
 
 default_max_tokens: 16000
 
@@ -37,6 +38,9 @@ quality:
 
 routing:
   auto_model: auto              # clients send model="auto" to let the router choose
+  # A request for another version of a model (claude-sonnet-4-5) gets its current version (claude-sonnet-5-5), and the
+  # response says so in x-meritorder-upgraded-from. false: other versions get a 404 naming the current one.
+  upgrade_versions: true
   switch_margin_pct: 10         # only move a session if it's this much cheaper (after cache rebuild)
   est_output_tokens: 600
   # Among routes that cost about the same, the faster one wins. cost: only ties (2%); balanced: a faster
@@ -141,6 +145,8 @@ backends:
 
   # --- OpenAI-compatible family
   azure-openai:
+    # For a caller's data policy (docs/06-auth-and-spend.md#data-policy): set what your agreement says, e.g.
+    # zero_retention: true once you have zero-data-retention terms; unset means unknown. provider: comes from the address.
     format: openai
     base_url: ${AZURE_OPENAI_ENDPOINT}/openai/v1
     auth: {type: api_key, header: api-key, value_env: AZURE_OPENAI_API_KEY}
@@ -259,6 +265,14 @@ backends:
 kubernetes:
   node_types:
     p5.48xlarge: {usd_per_hour: 55.04, gpus: 8}     # an example rate: put your own
+
+# Named tiers a caller can ask for by name (docs/03-routing.md#named-tiers). These are the defaults; uncomment to change.
+# tiers:
+#   frontier: {level: 5}
+#   standard: {level: 3}
+#   cheap: {level: 1}
+#   embed: {kind: embedding}
+#   ocr: {kind: ocr}             # the cheapest priced OCR model; or {kind: ocr, model: mistral-ocr}
 
 models:
   # --- frontier
@@ -494,12 +508,23 @@ teams:
     # models. Turn it on from Config → Routing → Judged labels, which shows the expected cost first. The cap is required.
     # judged_labels: {enabled: true, sample_rate: 0.01, stronger: auto, stronger_level: 5,
     #                 judges: [claude-opus, gpt-sol, gemini-carbon], max_usd_month: 50}
+    # Request screening (docs/06-auth-and-spend.md#request-screening): hidden Unicode, keys, and risky tool calls in
+    # agents' requests, recorded as ledger tags and metrics. Shadow only: nothing is blocked or changed.
+    # screening: {mode: shadow}
+    # Cheaper models instead of a refusal as a budget runs out (docs/06-auth-and-spend.md#budgets): from 80% spent, new
+    # auto tasks go to level-1 models; grace_share lets those go 10% past the team's and people's budgets.
+    # budget_step_down: {at: 0.8, level: 1, grace_share: 0.1}
 
 auth:
   static_keys:
     # Development key from the environment. In production, create keys with
     # `meritorder keys create` or use OIDC login.
     - {key_env: MERITORDER_DEV_KEY, user: dev, team: default, role: admin}
+  # People sign in to the console with an email address and a password kept here (invited from the People page), or
+  # with SSO (docs/06-auth-and-spend.md#signing-in-to-the-console). enabled: false leaves SSO and keys only.
+  # local: {enabled: true, min_password_length: 12, invite_hours: 72}
+  # session_hours: 12        # how long a console sign-in lasts
+  # agent_sign_in_days: 30   # how long an agent's sign-in to the MCP gateway lasts (decision 85)
   # Entra ID, Google, or any OIDC provider. Switched off while MERITORDER_OIDC_ISSUER is empty.
   # Entra issuer: https://login.microsoftonline.com/<tenant-id>/v2.0. Google: https://accounts.google.com.
   oidc:
@@ -507,6 +532,12 @@ auth:
     client_id: ${MERITORDER_OIDC_CLIENT_ID}
     public_client_secret: ${MERITORDER_OIDC_CLIENT_SECRET}   # Google only (its device clients' secret is public)
     hosted_domains: ${MERITORDER_OIDC_HOSTED_DOMAINS}        # Google only, required: example.com,example.org
+    # The console's "Sign in with ..." button (authorization code with PKCE). Register <gateway>/auth/sso/callback as a
+    # redirect URI. Entra: the same app, Web platform with a client secret (or Mobile and desktop, without one).
+    # Google: a separate "Web application" OAuth client and its secret (docs/06-auth-and-spend.md#sso-in-the-browser).
+    browser_client_id: ${MERITORDER_OIDC_BROWSER_CLIENT_ID}  # blank: client_id
+    browser_client_secret_env: MERITORDER_OIDC_BROWSER_CLIENT_SECRET
+    # redirect_uri: https://llm.example.com/auth/sso/callback   # if the gateway can't tell its own address (proxies)
     team_from_groups: {}      # {"<entra-group-object-id>": platform}, or with google_groups {"platform@example.com": platform}
     role_from_groups: {}      # {"<entra-group-object-id>": admin}
     team_from_emails: {}      # Google: {"@research.example.com": research, "bob@example.com": platform}

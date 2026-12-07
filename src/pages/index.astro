@@ -273,6 +273,21 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
   </div>
 </section>
 
+<section class="sec" id="agents" aria-labelledby="agents-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="titles"><p class="eyebrow">Agents and their tools</p><h2 id="agents-h">The gateway sits between agents and what they touch.</h2></div>
+      <p class="lead">Agents read web pages, issues and tool results that other people wrote, and they work next to your keys. That is where prompt injection gets in and secrets get out. Each layer below is switched on per team and starts in shadow mode: it records what it would do before it does it. <a href="/docs/auth-and-spend/#request-screening">The details</a>.</p>
+    </div>
+    <div class="cols four">
+      <div class="col"><h3>One door for tools</h3><p>MCP servers are registered once, with the organization's credential, and agents reach them at <code>/mcp/&lt;server&gt;</code>. Teams get their own server and tool lists and per-tool limits, and every call is logged. Agents sign in in the browser as the person, so nobody pastes a key. <a href="/docs/auth-and-spend/#mcp-gateway">MCP gateway</a>.</p></div>
+      <div class="col"><h3>Changed tools held back</h3><p>A tool's description is an instruction the model reads. The gateway pins each one, and a server that quietly changes it has that tool hidden until an admin approves the new text.</p></div>
+      <div class="col"><h3>Untrusted content changes the route</h3><p>Once a session reads a web page, or a result from an MCP server marked untrusted (an issue tracker, say), its next turns go to the models that resist injection best. Risky tool calls in an answer, such as a download piped to a shell or a credential read, can be held back.</p></div>
+      <div class="col"><h3>Keys stay put</h3><p>Keys, tokens and passwords in prompts, tool arguments and tool results are redacted or blocked, even inside base64. Moderation runs alongside the model, and a sampled audit gives each team its rates.</p></div>
+    </div>
+  </div>
+</section>
+
 <section class="sec" id="trust" aria-labelledby="trust-h">
   <div class="wrap">
     <div class="sec-head">
