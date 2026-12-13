@@ -9,6 +9,20 @@ const sidebar = JSON.parse(fs.readFileSync(new URL('./src/generated/sidebar.json
 export default defineConfig({
   site: 'https://meritorder.dev',
   trailingSlash: 'ignore',
+  // The docs moved into guides/ and reference/ (December 2026); old links keep working.
+  redirects: {
+    '/docs/how-it-all-works': '/docs/concepts/',
+    '/docs/architecture': '/docs/reference/architecture/',
+    '/docs/request-flow': '/docs/reference/request-flow/',
+    '/docs/routing': '/docs/guides/routing/',
+    '/docs/caching-and-sessions': '/docs/guides/caching-and-sessions/',
+    '/docs/gpu-autoscaling': '/docs/guides/gpus/',
+    '/docs/auth-and-spend': '/docs/guides/access-and-budgets/',
+    '/docs/deployment': '/docs/guides/deployment/',
+    '/docs/reporting': '/docs/guides/reporting/',
+    '/docs/how-it-decides': '/docs/reference/how-it-decides/',
+    '/docs/evals': '/docs/guides/evals/',
+  },
   build: { inlineStylesheets: 'auto' },
   integrations: [
     starlight({

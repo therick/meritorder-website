@@ -43,8 +43,10 @@ const copy = (rel) => {
   fs.cpSync(path.join(REPO, rel), to, { recursive: true });
 };
 for (const f of FILES) copy(f);
-for (const f of fs.readdirSync(path.join(REPO, 'docs'))) if (f.endsWith('.md')) copy(`docs/${f}`);
-if (fs.existsSync(path.join(REPO, 'docs/img'))) copy('docs/img');
+// Every Markdown file under docs/ (guides/, reference/, decisions/ ...) and the images; not routing-eval/.
+const walk = (dir) => fs.readdirSync(path.join(REPO, dir), { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? (`${dir}/${e.name}` === 'docs/routing-eval' ? [] : walk(`${dir}/${e.name}`)) : [`${dir}/${e.name}`]);
+for (const f of walk('docs')) if (f.endsWith('.md') || f.startsWith('docs/img/')) copy(f);
 // The repo's directories, so links into them still become GitHub tree links (sync-docs.mjs).
 const tracked = git('ls-files').split('\n').filter(Boolean);
 const dirs = [...new Set(tracked.flatMap((f) => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))))].sort();
