@@ -24,10 +24,11 @@ include:
   - models-open.yaml
   - models-embeddings.yaml
   - models-ocr.yaml
+  - models-media.yaml
 
 default_max_tokens: 16000
 
-# Where `auto` gets each model's 1-5 quality scores, refreshed daily by the worker (docs/11-evals.md).
+# Where `auto` gets each model's 1-5 quality scores, refreshed daily by the worker (docs/guides/evals.md).
 quality:
   source: epoch               # epoch (Epoch AI's benchmark data, no key) | artificial_analysis (ARTIFICIAL_ANALYSIS_API_KEY) | config
   scale: absolute             # absolute: a 5 is a fixed chance on the reference (anchor) | best: the best model is 5 | range
@@ -46,7 +47,7 @@ routing:
   # Among routes that cost about the same, the faster one wins. cost: only ties (2%); balanced: a faster
   # route may cost 20% more; speed: up to 100% more. Teams (priority:) and X-MeritOrder-Priority override it.
   priority: cost
-  # How a request gets its level: from its wording and tools, never from its length (docs/03-routing.md). Tools say
+  # How a request gets its level: from its wording and tools, never from its length (docs/guides/routing.md). Tools say
   # it's coding; the task's wording sets the level (decision 61). The defaults, with word lists of regular expressions
   # (coding_words, simple_words, hard_words, hardest_words, analysis_words) besides:
   # levels: {general: 2, short: 1, short_tokens: 400, analysis: 3, coding: 3, simple: 2, hard_raise: 1, hard_signals: 2, hardest: 5,
@@ -65,16 +66,17 @@ routing:
   # cascade: {max_escalations: 0, failures_now: 3}
   # The success predictor's layer fitted to your outcomes (needs the learned router on): off, shadow or route.
   # success: {mode: off}
-  # The learned router (docs/03-routing.md#the-learned-router): off, shadow (record each request's hashed features and
+  # The learned router (docs/guides/routing.md#the-learned-router): off, shadow (record each request's hashed features and
   # what followed, predict a level next to the rules' and change nothing; Reports → Learned router compares them) or
   # route (use its level when at least min_confidence sure). Train it with `meritorder router train`.
+  # No user's requests are more than max_user_share of a training run, and no team's more than max_team_share (1: no limit).
   # learned: {mode: shadow, min_confidence: 0.8, max_age_days: 30, retrain_hours: 24, train_days: 30, train_requests: 20000,
-  #           keep_days: 90}
+  #           max_user_share: 0.05, max_team_share: 0.5, keep_days: 90, keep_models: 20}
 
 backends:
   # Keys come from the environment (value_env). In Kubernetes you can also add
   # value_file: /run/secrets/meritorder/<NAME> so a rotated key works without a restart
-  # (docs/07-deployment.md#secrets). Bedrock, Vertex, and Azure can run keyless on workload identity.
+  # (docs/guides/deployment.md#secrets). Bedrock, Vertex, and Azure can run keyless on workload identity.
   # --- always available: in-process mocks for trying things out and for tests
   mock-anthropic:
     kind: mock
@@ -92,6 +94,8 @@ backends:
     auth: {type: api_key, header: x-api-key, value_env: ANTHROPIC_API_KEY}
 
   bedrock:                      # Claude in Amazon Bedrock (Messages API, SigV4 or bearer token)
+    # Its Messages API endpoint serves only some models: claude-opus-5-5 in us-east-1, not Haiku, Sonnet 5.5 or
+    # Fable 5.2 (2 Dec 2026: GET /v1/models on bedrock-mantle). Add a route when /v1/models lists the model.
     enabled: ${MERITORDER_BEDROCK:-true}   # false until the account can use the models (quotas, model access)
     format: anthropic
     base_url: https://bedrock-mantle.${AWS_REGION:-us-east-1}.api.aws/anthropic
@@ -145,7 +149,7 @@ backends:
 
   # --- OpenAI-compatible family
   azure-openai:
-    # For a caller's data policy (docs/06-auth-and-spend.md#data-policy): set what your agreement says, e.g.
+    # For a caller's data policy (docs/guides/security.md#data-policy): set what your agreement says, e.g.
     # zero_retention: true once you have zero-data-retention terms; unset means unknown. provider: comes from the address.
     format: openai
     base_url: ${AZURE_OPENAI_ENDPOINT}/openai/v1
@@ -204,20 +208,21 @@ backends:
       scale_up_after_minutes: 10
       hold_minutes: 30
       # Each replica stops by itself when the controller hasn't renewed its lease for lease_minutes, and SkyPilot
-      # deletes it autostop_minutes later (docs/05-gpu-autoscaling.md#the-lease).
+      # deletes it autostop_minutes later (docs/guides/gpus.md#the-lease).
       # lease_minutes: 15
       # autostop_minutes: 5
       # A start bills without serving (about 11 min for gpt-oss-20b on a Lambda A10): a replica that isn't running yet
       # must pay it back over hold_minutes. This is the guess until the deployment's own starts are measured.
       # cold_start_minutes: 12
       # The Hugging Face cache on a volume, so later starts skip the download (Kubernetes and RunPod only; it bills
-      # monthly until `meritorder gpu volumes delete`): docs/05-gpu-autoscaling.md#the-weights-cache-volume
+      # monthly until `meritorder gpu volumes delete`): docs/guides/gpus.md#the-weights-cache-volume
       # weights_cache: volume
       # weights_cache_infra: runpod/CA/CA-MTL-1
       # weights_cache_gb: 50
       # The gateways send each request to a replica themselves (there's no load balancer), and a session's turns back
       # to the one that holds its KV cache. To see evictions exactly instead of estimating them, follow vLLM's KV events
-      # (vLLM 0.30 or later), only where the events port is on a private network: they carry token ids.
+      # (vLLM 0.30 or later). They carry token ids: on SkyPilot no port is opened, and each replica's gate relays them
+      # to the controller with the deployment's key.
       # kv_events: true
 
   gpu-small:                    # one A10 on Lambda (about $1.29 an hour): the smallest real SkyPilot deployment, for scripts/skypilot_check.py
@@ -259,14 +264,14 @@ backends:
         cpu: "32"                   # what one replica may use on its node; KServe needs both (its defaults, 1 CPU and
         memory: 256Gi               # 2 GiB, are too little for vLLM)
 
-# The cluster that `provisioner: kubernetes` deployments run on (docs/05-gpu-autoscaling.md#kubernetes). Namespace:
+# The cluster that `provisioner: kubernetes` deployments run on (docs/guides/gpus.md#kubernetes). Namespace:
 # blank uses MERITORDER_GPU_NAMESPACE (the Helm chart sets it), else the controller's own. A cluster has no price
 # catalog, so give each GPU node type what one node costs you an hour (list, reserved, or chargeback rate).
 kubernetes:
   node_types:
     p5.48xlarge: {usd_per_hour: 55.04, gpus: 8}     # an example rate: put your own
 
-# Named tiers a caller can ask for by name (docs/03-routing.md#named-tiers). These are the defaults; uncomment to change.
+# Named tiers a caller can ask for by name (docs/guides/routing.md#named-tiers). These are the defaults; uncomment to change.
 # tiers:
 #   frontier: {level: 5}
 #   standard: {level: 3}
@@ -278,18 +283,17 @@ models:
   # --- frontier
   claude-fable:                  # Anthropic's most capable tier; priced above Opus, so `auto` only picks it when it scores higher
     effort_levels: [low, medium, high, xhigh, max]
-    aliases: ["claude-fable-*", "anthropic/claude-fable*", "fable"]
+    aliases: ["claude-fable-[0-9]*", "anthropic/claude-fable-[0-9]*", "fable"]
     quality: {coding: 5, general: 5}
     routes:
       - {backend: anthropic, model: claude-fable-5-2}
-      - {backend: bedrock, model: anthropic.claude-fable-5-2}
       - {backend: foundry-claude, model: claude-fable-5-2}
       - {backend: vertex, model: claude-fable-5-2}
       - {backend: openrouter, model: anthropic/claude-fable-5.2}
 
   claude-opus:
     effort_levels: [low, medium, high, xhigh, max]
-    aliases: ["claude-opus-*", "anthropic/claude-opus*", "opus"]
+    aliases: ["claude-opus-[0-9]*", "anthropic/claude-opus-[0-9]*", "opus"]
     quality: {coding: 5, general: 5}
     routes:
       - {backend: anthropic, model: claude-opus-5-5}
@@ -300,18 +304,17 @@ models:
 
   claude-sonnet:
     effort_levels: [low, medium, high, xhigh, max]
-    aliases: ["claude-sonnet-*", "anthropic/claude-sonnet*", "sonnet"]
+    aliases: ["claude-sonnet-[0-9]*", "anthropic/claude-sonnet-[0-9]*", "sonnet"]
     quality: {coding: 5, general: 4}
     routes:
       - {backend: anthropic, model: claude-sonnet-5-5}
-      - {backend: bedrock, model: anthropic.claude-sonnet-5-5}
       - {backend: foundry-claude, model: claude-sonnet-5-5}
       - {backend: vertex, model: claude-sonnet-5-5}
       - {backend: openrouter, model: anthropic/claude-sonnet-5.5}
 
   claude-haiku:
     effort_levels: [low, medium, high, xhigh, max]
-    aliases: ["claude-haiku-*", "anthropic/claude-haiku*", "haiku"]
+    aliases: ["claude-haiku-[0-9]*", "anthropic/claude-haiku-[0-9]*", "haiku"]
     quality: {coding: 3, general: 3}
     # Set by hand: Epoch's 12 November 2026 refit put Haiku's coding at 2.9, just under level 3, which sent ordinary
     # coding to GPT-6.1 Terra at about 10x the price. Our own coding evals (11 November) had it pass 14 of 15 hard tasks
@@ -319,44 +322,59 @@ models:
     quality_override: {coding: 3.0}
     routes:
       - {backend: anthropic, model: claude-haiku-5-5}
-      - {backend: bedrock, model: anthropic.claude-haiku-5-5}
       - {backend: foundry-claude, model: claude-haiku-5-5}
       - {backend: vertex, model: claude-haiku-5-5}
       - {backend: openrouter, model: anthropic/claude-haiku-5.5}
 
   # OpenAI's tiers, largest first: Astra, Sol, Terra, Luna. Prompts over 272K tokens cost more (a tier in the price list).
   # Older names (gpt-5.6-*) are kept as aliases so clients that ask for them get the current model of the tier.
+  # Alias patterns for other versions end in a separator and a digit (gpt-6-astra-[0-9]*: a dated snapshot), never a bare
+  # `*`: that would serve a sibling model (a -mini, -lite, -fast or -nano) as this one, at this one's price.
+  #
+  # OpenAI's hosted tools are charged per call on top of tokens, and one with no price here isn't sent (decision 104).
+  # Dollars per 1,000 calls, from OpenAI's pricing page, "Tools" (https://developers.openai.com/api/docs/pricing, read
+  # December 8, 2026): web search $10.00 / 1k calls (its search content tokens are billed at the model's rates, and are
+  # in the reply's usage); file search $2.50 / 1k calls. These are reasoning models: the web search preview tool costs
+  # the same $10 on them ($25 on non-reasoning models, which none of these is). Code interpreter is billed by the
+  # container, by its memory, "per 20-minute session per container": 1 GB $0.03, 4 GB $0.12, 16 GB $0.48, 64 GB $1.92
+  # (the page also says sessions are "billed by the minute, with a 5-minute minimum"). The reply doesn't say how long a
+  # container ran, so each container a reply used is charged a whole 20-minute session at the size the request asked
+  # for (`container.memory_limit`, 1 GB when left out; a container named by id, the size OpenAI gives for it): code_interpreter is per
+  # 1,000 1 GB containers, code_interpreter_4g and so on for the others (decision 110). Not priced here, so not sent:
+  # image generation and computer use (no per-call price is published). The file-search price doesn't cover storage
+  # ($0.10 / GB a day), which no request carries.
+  # A price here keeps the live list's token prices (docs/06, "Pricing what a provider charges on top").
   gpt-astra:
     effort_levels: [low, medium, high]
-    aliases: ["gpt-6-astra*", "openai/gpt-6-astra*"]
+    aliases: ["gpt-6-astra", "gpt-6-astra-[0-9]*", "openai/gpt-6-astra", "openai/gpt-6-astra-[0-9]*"]
     quality: {coding: 5, general: 5}   # not measured yet: run an eval (Models → Evals)
     routes:
-      - {backend: openai, model: gpt-6-astra}
+      - {backend: openai, model: gpt-6-astra, price: {hosted_tool_per_1k: {web_search: 10, file_search: 2.5, code_interpreter: 30, code_interpreter_4g: 120, code_interpreter_16g: 480, code_interpreter_64g: 1920}}}
       - {backend: openrouter, model: openai/gpt-6-astra}
 
   gpt-sol:
     effort_levels: [low, medium, high]
-    aliases: ["gpt-6.1-sol*", "openai/gpt-6.1-sol*", "gpt-6-sol*", "openai/gpt-6-sol*"]
+    aliases: ["gpt-6.1-sol", "gpt-6.1-sol-[0-9]*", "openai/gpt-6.1-sol", "openai/gpt-6.1-sol-[0-9]*", "gpt-6-sol", "gpt-6-sol-[0-9]*", "openai/gpt-6-sol", "openai/gpt-6-sol-[0-9]*"]
     quality: {coding: 4, general: 4}   # not measured yet: run an eval (Models → Evals)
     routes:
-      - {backend: openai, model: gpt-6.1-sol}
+      - {backend: openai, model: gpt-6.1-sol, price: {hosted_tool_per_1k: {web_search: 10, file_search: 2.5, code_interpreter: 30, code_interpreter_4g: 120, code_interpreter_16g: 480, code_interpreter_64g: 1920}}}
       - {backend: openrouter, model: openai/gpt-6.1-sol}
 
   gpt-terra:
     effort_levels: [low, medium, high]
-    aliases: ["gpt-6.1-terra*", "openai/gpt-6.1-terra*", "gpt-5.6-terra*", "openai/gpt-5.6-terra*"]
+    aliases: ["gpt-6.1-terra", "gpt-6.1-terra-[0-9]*", "openai/gpt-6.1-terra", "openai/gpt-6.1-terra-[0-9]*", "gpt-5.6-terra", "gpt-5.6-terra-[0-9]*", "openai/gpt-5.6-terra", "openai/gpt-5.6-terra-[0-9]*"]
     quality: {coding: 4, general: 4}
     routes:
-      - {backend: openai, model: gpt-6.1-terra}
+      - {backend: openai, model: gpt-6.1-terra, price: {hosted_tool_per_1k: {web_search: 10, file_search: 2.5, code_interpreter: 30, code_interpreter_4g: 120, code_interpreter_16g: 480, code_interpreter_64g: 1920}}}
       - {backend: azure-openai, model: "${AZURE_OPENAI_GPT_DEPLOYMENT:-gpt-6.1-terra}", price_key: gpt-6.1-terra}
       - {backend: openrouter, model: openai/gpt-6.1-terra}
 
   gpt-luna:
     effort_levels: [low, medium, high]
-    aliases: ["gpt-6-luna*", "openai/gpt-6-luna*", "gpt-5.6-luna*", "openai/gpt-5.6-luna*"]
+    aliases: ["gpt-6-luna", "gpt-6-luna-[0-9]*", "openai/gpt-6-luna", "openai/gpt-6-luna-[0-9]*", "gpt-5.6-luna", "gpt-5.6-luna-[0-9]*", "openai/gpt-5.6-luna", "openai/gpt-5.6-luna-[0-9]*"]
     quality: {coding: 3, general: 3}
     routes:
-      - {backend: openai, model: gpt-6-luna}
+      - {backend: openai, model: gpt-6-luna, price: {hosted_tool_per_1k: {web_search: 10, file_search: 2.5, code_interpreter: 30, code_interpreter_4g: 120, code_interpreter_16g: 480, code_interpreter_64g: 1920}}}
       - {backend: openrouter, model: openai/gpt-6-luna}
 
   # Google's Gemini, on Vertex AI, the Gemini API and through OpenRouter (checked November 11, 2026). Their quality
@@ -364,7 +382,7 @@ models:
   # are at launch prices ($2/$10) until November 30, 2026, then $4/$20; the live refresh picks that up.
   gemini-carbon:                 # Gemini 4 Carbon, Google's strongest reasoning model; writes up to ~1M tokens
     effort_levels: [low, medium, high]
-    aliases: ["gemini-4-carbon*", "google/gemini-4-carbon*", "carbon"]
+    aliases: ["gemini-4-carbon", "gemini-4-carbon-[0-9]*", "gemini-4-carbon-preview", "gemini-4-carbon-preview-[0-9]*", "google/gemini-4-carbon", "google/gemini-4-carbon-[0-9]*", "google/gemini-4-carbon-preview", "google/gemini-4-carbon-preview-[0-9]*", "carbon"]
     routes:
       - {backend: vertex-gemini, model: google/gemini-4-carbon, price_key: gemini-4-carbon}
       - {backend: vertex-gemini-native, model: gemini-4-carbon}
@@ -373,7 +391,7 @@ models:
 
   gemini-argon:                  # Gemini 4 Argon: faster than Carbon and fewer tokens per turn, same price
     effort_levels: [low, medium, high]
-    aliases: ["gemini-4-argon*", "google/gemini-4-argon*", "argon"]
+    aliases: ["gemini-4-argon", "gemini-4-argon-[0-9]*", "gemini-4-argon-preview", "gemini-4-argon-preview-[0-9]*", "google/gemini-4-argon", "google/gemini-4-argon-[0-9]*", "google/gemini-4-argon-preview", "google/gemini-4-argon-preview-[0-9]*", "argon"]
     routes:
       - {backend: vertex-gemini, model: google/gemini-4-argon, price_key: gemini-4-argon}
       - {backend: vertex-gemini-native, model: gemini-4-argon}
@@ -382,7 +400,7 @@ models:
 
   gemini-flash:                  # Gemini 3.8 Flash
     effort_levels: [low, medium, high]
-    aliases: ["gemini-3.8-flash*", "google/gemini-3.8-flash*"]
+    aliases: ["gemini-3.8-flash", "gemini-3.8-flash-[0-9]*", "gemini-3.8-flash-preview", "gemini-3.8-flash-preview-[0-9]*", "google/gemini-3.8-flash", "google/gemini-3.8-flash-[0-9]*", "google/gemini-3.8-flash-preview", "google/gemini-3.8-flash-preview-[0-9]*"]
     routes:
       - {backend: vertex-gemini, model: google/gemini-3.8-flash, price_key: gemini-3.8-flash}
       - {backend: vertex-gemini-native, model: gemini-3.8-flash}
@@ -391,7 +409,7 @@ models:
 
   gemini-flash-lite:             # Gemini 3.5 Flash-Lite, the cheapest and fastest
     effort_levels: [low, medium, high]
-    aliases: ["gemini-3.5-flash-lite*", "google/gemini-3.5-flash-lite*"]
+    aliases: ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite-[0-9]*", "gemini-3.5-flash-lite-preview", "gemini-3.5-flash-lite-preview-[0-9]*", "google/gemini-3.5-flash-lite", "google/gemini-3.5-flash-lite-[0-9]*", "google/gemini-3.5-flash-lite-preview", "google/gemini-3.5-flash-lite-preview-[0-9]*"]
     routes:
       - {backend: vertex-gemini, model: google/gemini-3.5-flash-lite, price_key: gemini-3.5-flash-lite}
       - {backend: vertex-gemini-native, model: gemini-3.5-flash-lite}
@@ -402,7 +420,7 @@ models:
   # XAI_API_KEY is set. Bedrock, Vertex AI and Azure Foundry also serve it once it's switched on in each account.
   grok:                          # Grok 4.7
     effort_levels: [low, medium, high]
-    aliases: ["grok-4*", "x-ai/grok-4*", "xai/grok-4*"]
+    aliases: ["grok-4", "grok-4-[0-9]*", "grok-4.[0-9]", "grok-4.[0-9]-[0-9]*", "x-ai/grok-4", "x-ai/grok-4-[0-9]*", "x-ai/grok-4.[0-9]", "x-ai/grok-4.[0-9]-[0-9]*", "xai/grok-4", "xai/grok-4-[0-9]*", "xai/grok-4.[0-9]", "xai/grok-4.[0-9]-[0-9]*"]
     routes:
       - {backend: xai, model: grok-4.7}
       - {backend: openrouter, model: x-ai/grok-4.7}
@@ -417,7 +435,7 @@ models:
     routes:
       - {backend: mock-openai, model: mock-small, price: {input: 0.10, output: 0.50, cache_read: 0.01}}
 
-# Checking the ledger against providers' own cost data (docs/08-reporting.md, "Checking costs against the bills").
+# Checking the ledger against providers' own cost data (docs/guides/reporting.md, "Checking costs against the bills").
 # Off until sources are listed. Each source needs read access to its provider's costs; give the account (or the
 # filter: workspace_ids, project_ids, accounts, a resource group) to Merit Order alone, or other usage shows as gaps.
 # billing:
@@ -436,7 +454,7 @@ models:
 #     # Or, instead of the Query API: a daily Cost Management export (FOCUS or actual cost) in Blob Storage (Storage Blob Data Reader).
 #     # azure-export: {type: azure_export, export: https://<account>.blob.core.windows.net/<container>/<directory>/<export name>}
 
-# A copy of the ledger in ClickHouse, for very large deployments (docs/08-reporting.md, "Storage and scale"). Off while
+# A copy of the ledger in ClickHouse, for very large deployments (docs/guides/reporting.md, "Storage and scale"). Off while
 # MERITORDER_CLICKHOUSE_URL is empty. Postgres stays the record: the worker copies new rows every 30 seconds, and reports over
 # more than 7 days and tag breakdowns read ClickHouse once it holds their range (`meritorder clickhouse backfill` copies older rows).
 reporting:
@@ -451,7 +469,7 @@ reporting:
     # ttl_days: 400          # drop ledger rows in ClickHouse after this many days (default: keep them)
     # rollup_ttl_days: 1825  # the same for the hourly rollup
 
-# Batches: work that can wait up to a day, through the providers' batch APIs at about half price (docs/02-request-flow.md,
+# Batches: work that can wait up to a day, through the providers' batch APIs at about half price (docs/reference/request-flow.md,
 # "Batches"). On for Anthropic, OpenAI, Azure OpenAI, Mistral, Moonshot, xAI, OpenRouter and the Gemini API as they are;
 # Bedrock and Vertex AI need a bucket on the backend (batch: {bucket: s3://... , role_arn: ...} / {bucket: gs://...}).
 # GPU deployments that are running (and set max_concurrency) take batch work in their headroom, at low priority, near
@@ -460,6 +478,8 @@ reporting:
 # retention_days after a batch ends. To rotate the key, move the old one to MERITORDER_BATCH_KEY_PREVIOUS.
 # batches:
 #   retention_days: 7
+#   max_requests: 50000         # the most requests in one batch (default: 50,000 through OpenAI's endpoints, 100,000 Anthropic's)
+#   max_file_mb: 200            # the largest input file a batch is made from
 #   poll_seconds: 60            # the worker's first check on a provider job; the wait doubles while nothing changes
 #   max_poll_seconds: 1800
 #   key_grace_days: 9           # how long the previous key is read after a rotation (default: retention_days + 2)
@@ -468,7 +488,7 @@ reporting:
 #     backend: bedrock                    # whose credentials sign its requests (default: the first that signs in there)
 #   gpu: {enabled: true, handoff_hours: 12, priority: 20}
 
-# The Responses API's stored mode (docs/04-caching-and-sessions.md, "Stateful APIs"): off unless a team turns it on
+# The Responses API's stored mode (docs/guides/caching-and-sessions.md, "Stateful APIs"): off unless a team turns it on
 # with a retention (teams.<name>.stored_responses: {enabled: true, retention_days: 30}). Then the gateway keeps what
 # those teams' clients chain with previous_response_id or conversations, sealed with MERITORDER_RESPONSES_KEY.
 # response_store:
@@ -487,7 +507,7 @@ safeguards:
   alert_at: [0.8, 1.0]
 
 # Model-based compression of tool results (LLMLingua-2), for teams that turn on compression.model
-# (docs/04-caching-and-sessions.md). Run `meritorder compressor` (Docker Compose: --profile compressor) and set
+# (docs/guides/caching-and-sessions.md). Run `meritorder compressor` (Docker Compose: --profile compressor) and set
 # MERITORDER_COMPRESSOR_URL; while it's empty, no team can turn it on. The model must be the one the service loaded.
 compressor:
   url: ${MERITORDER_COMPRESSOR_URL:-}
@@ -503,15 +523,15 @@ teams:
   default:
     budget_usd_month: 5000
     user_budget_usd_month: 500
-    # Judged labels for the learned router (docs/03-routing.md#judged-labels), off by default: a sample of this team's
+    # Judged labels for the learned router (docs/guides/routing.md#judged-labels), off by default: a sample of this team's
     # requests is replayed on a stronger model and graded by a judge. That sends those prompts and answers to two more
     # models. Turn it on from Config → Routing → Judged labels, which shows the expected cost first. The cap is required.
     # judged_labels: {enabled: true, sample_rate: 0.01, stronger: auto, stronger_level: 5,
     #                 judges: [claude-opus, gpt-sol, gemini-carbon], max_usd_month: 50}
-    # Request screening (docs/06-auth-and-spend.md#request-screening): hidden Unicode, keys, and risky tool calls in
+    # Request screening (docs/guides/security.md#request-screening): hidden Unicode, keys, and risky tool calls in
     # agents' requests, recorded as ledger tags and metrics. Shadow only: nothing is blocked or changed.
     # screening: {mode: shadow}
-    # Cheaper models instead of a refusal as a budget runs out (docs/06-auth-and-spend.md#budgets): from 80% spent, new
+    # Cheaper models instead of a refusal as a budget runs out (docs/guides/access-and-budgets.md#budgets): from 80% spent, new
     # auto tasks go to level-1 models; grace_share lets those go 10% past the team's and people's budgets.
     # budget_step_down: {at: 0.8, level: 1, grace_share: 0.1}
 
@@ -521,7 +541,7 @@ auth:
     # `meritorder keys create` or use OIDC login.
     - {key_env: MERITORDER_DEV_KEY, user: dev, team: default, role: admin}
   # People sign in to the console with an email address and a password kept here (invited from the People page), or
-  # with SSO (docs/06-auth-and-spend.md#signing-in-to-the-console). enabled: false leaves SSO and keys only.
+  # with SSO (docs/guides/access-and-budgets.md#signing-in-to-the-console). enabled: false leaves SSO and keys only.
   # local: {enabled: true, min_password_length: 12, invite_hours: 72}
   # session_hours: 12        # how long a console sign-in lasts
   # agent_sign_in_days: 30   # how long an agent's sign-in to the MCP gateway lasts (decision 85)
@@ -534,7 +554,7 @@ auth:
     hosted_domains: ${MERITORDER_OIDC_HOSTED_DOMAINS}        # Google only, required: example.com,example.org
     # The console's "Sign in with ..." button (authorization code with PKCE). Register <gateway>/auth/sso/callback as a
     # redirect URI. Entra: the same app, Web platform with a client secret (or Mobile and desktop, without one).
-    # Google: a separate "Web application" OAuth client and its secret (docs/06-auth-and-spend.md#sso-in-the-browser).
+    # Google: a separate "Web application" OAuth client and its secret (docs/guides/access-and-budgets.md#sso-in-the-browser).
     browser_client_id: ${MERITORDER_OIDC_BROWSER_CLIENT_ID}  # blank: client_id
     browser_client_secret_env: MERITORDER_OIDC_BROWSER_CLIENT_SECRET
     # redirect_uri: https://llm.example.com/auth/sso/callback   # if the gateway can't tell its own address (proxies)
@@ -543,7 +563,7 @@ auth:
     team_from_emails: {}      # Google: {"@research.example.com": research, "bob@example.com": platform}
     role_from_emails: {}      # {"carol@example.com": admin}
     # Google only: read people's Google Groups (Cloud Identity API) for the group mappings above, as a service account
-    # with the Groups Reader admin role (docs/06-auth-and-spend.md#google-groups).
+    # with the Groups Reader admin role (docs/guides/access-and-budgets.md#google-groups).
     google_groups:
       enabled: ${MERITORDER_GOOGLE_GROUPS:-false}
       credentials_env: MERITORDER_GOOGLE_GROUPS_CREDENTIALS   # the service account's JSON key; unset: workload identity

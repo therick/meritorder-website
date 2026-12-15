@@ -57,3 +57,31 @@
 .mermaid-scroll svg .cluster rect { fill: var(--surface) !important; stroke: var(--line-2) !important; }
 .mermaid-scroll svg .nodeLabel, .mermaid-scroll svg .label { color: var(--fg); }
 .mermaid-scroll svg [data-look="neo"] { filter: none; }
+
+/* Hand-made diagrams from docs/img (drawn with the repo's _kit.svg classes), inlined by sync-docs.mjs. */
+.doc-figure { margin: 12px 0 32px; }
+.doc-figure-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); }
+.doc-figure-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.doc-figure .doc-svg { display: block; width: 100%; height: auto; margin: 0 auto; min-width: 560px; }
+.doc-svg .bg { fill: var(--bg-2); }
+.doc-svg .card { fill: var(--surface); stroke: var(--line-2); stroke-width: 1.25; }
+.doc-svg .card-muted { fill: var(--bg-2); stroke: var(--line); stroke-width: 1.25; }
+.doc-svg .card-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.doc-svg .card-warn { fill: var(--warn-soft); stroke: var(--warn-line); stroke-width: 1.25; }
+.doc-svg .t, .doc-svg .t-strong, .doc-svg .t-title, .doc-svg .t-muted, .doc-svg .t-accent, .doc-svg .t-warn { font-family: var(--font-sans); }
+.doc-svg .t { fill: var(--fg-2); font-size: 14px; }
+.doc-svg .t-strong { fill: var(--fg); font-size: 15px; font-weight: 600; }
+.doc-svg .t-title { fill: var(--fg); font-size: 19px; font-weight: 600; }
+.doc-svg .t-muted { fill: var(--muted); font-size: 13px; }
+.doc-svg .t-accent { fill: var(--accent-text); font-size: 14px; font-weight: 600; }
+.doc-svg .t-warn { fill: var(--warn); font-size: 14px; font-weight: 600; }
+.doc-svg .mono { font-family: var(--font-mono); font-size: 13px; }
+.doc-svg .line { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.doc-svg .line-muted { stroke: var(--line-2); stroke-width: 1.25; fill: none; stroke-dasharray: 4 4; }
+.doc-svg .line-accent { stroke: var(--accent); stroke-width: 2; fill: none; }
+.doc-svg .fill-accent { fill: var(--accent); }
+.doc-svg .fill-soft { fill: var(--accent-line); }
+.doc-svg .fill-muted { fill: var(--bar); }
+.doc-svg .fill-warn { fill: var(--warn); }
+.doc-svg .arrowhead { fill: var(--muted); }
+.doc-svg .arrowhead-accent { fill: var(--accent); }

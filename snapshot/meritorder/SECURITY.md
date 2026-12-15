@@ -23,7 +23,7 @@ the same license, along with new images.
 
 ## What we do
 
-- **Dependencies:** a small, deliberate set (see `docs/07-deployment.md`). New
+- **Dependencies:** a small, deliberate set (see `docs/guides/deployment.md`). New
   dependencies need a written justification in the pull request.
 - **Lockfiles:** `uv.lock` and `ui/package-lock.json` pin exact versions with hashes.
   `exclude-newer` keeps Python resolution off releases from the last few days; npm
@@ -31,7 +31,7 @@ the same license, along with new images.
 - **Updates:** Renovate waits 7 days before proposing a new release, and CI runs
   `pip-audit` and `npm audit` on every change.
 - **Releases:** container images are multi-arch, signed with Sigstore cosign (verify them as
-  in docs/07-deployment.md, "Verifying an image"), and
+  in docs/guides/deployment.md, "Verifying an image"), and
   published with an SBOM and build provenance.
 - **CI actions** are pinned to commit SHAs (Renovate updates them), so a moved tag can't
   change what runs in the release job that signs images.
@@ -58,7 +58,8 @@ the same license, along with new images.
 - **Team policy** (allowed models and backends, e.g. for data residency) applies to every
   call that sends a prompt upstream, including token counting.
 - **Limits:** request bodies are capped (32 MB by default, `MERITORDER_MAX_BODY_MB`; much
-  less for sign-in), and text compression runs in linear time on any input.
+  less for sign-in), the admin API authenticates before it reads a body, and text compression runs in
+  linear time on any input.
 - **Console:** served with a strict Content-Security-Policy and no framing.
 - **Exposure:** Docker Compose publishes the gateway on 127.0.0.1 unless
   `MERITORDER_BIND` says otherwise; with a public ingress, set `MERITORDER_METRICS_TOKEN`.

@@ -6,7 +6,8 @@
 //                     (scripts/refresh.mjs writes it from a checkout).
 //   MERITORDER_REF    with a git URL: the branch or tag to clone (default: the repo's default branch).
 //
-// It copies docs/*.md, docs/img/*, README, ROADMAP, CHANGELOG, CONTRIBUTING and SECURITY, rewrites links between
+// It copies docs/**/*.md (guides/, reference/, decisions/), ROADMAP, CHANGELOG, CONTRIBUTING and SECURITY, inlines the
+// hand-made SVGs from docs/img so they follow the theme, rewrites links between
 // them to site routes (anything else in the repo becomes a GitHub link), renders mermaid diagrams to inline SVG
 // with Playwright (themed with CSS variables, so they follow light and dark), and exports the price list and model
 // scores the savings calculator uses (public/data/pricing.json).
@@ -57,18 +58,33 @@ let commit = snapshot ? snapshot.commit.slice(0, 7) : '';
 if (!snapshot) try { commit = execFileSync('git', ['-C', REPO, 'rev-parse', '--short', 'HEAD']).toString().trim(); } catch { /* not a git checkout */ }
 
 // ---------------------------------------------------------------- which file goes where
-// Site route (under src/content/docs) for each source file. Docs are named as in docs/html/.
-const slugOf = (file) => path.basename(file, '.md').replace(/^\d+-/, '');
+// Site route (under src/content/docs) for each source file: docs/guides/routing.md -> docs/guides/routing,
+// docs/decisions/README.md -> docs/decisions (the index), docs/decisions/060-x.md -> docs/decisions/060-x.
+// routing-eval/ (the simulator's report, linked as files) and names starting with _ are not pages.
 const ROUTES = {
   'docs/README.md': 'docs/index',
-  'README.md': 'docs/quickstart',
   'CONTRIBUTING.md': 'docs/contributing',
   'SECURITY.md': 'docs/security',
   'ROADMAP.md': 'roadmap',
   'CHANGELOG.md': 'changelog',
 };
-const docFiles = fs.readdirSync(path.join(REPO, 'docs')).filter((f) => f.endsWith('.md') && f !== 'README.md');
-for (const f of docFiles) ROUTES[`docs/${f}`] = `docs/${slugOf(f)}`;
+function listDocs(dir = 'docs') {
+  const out = [];
+  for (const e of fs.readdirSync(path.join(REPO, dir), { withFileTypes: true })) {
+    const rel = `${dir}/${e.name}`;
+    if (e.name.startsWith('_') || e.name.startsWith('.') || rel === 'docs/routing-eval' || rel === 'docs/img') continue;
+    if (e.isDirectory()) out.push(...listDocs(rel));
+    else if (e.name.endsWith('.md') && rel !== 'docs/README.md') out.push(rel);
+  }
+  return out.sort();
+}
+const docFiles = listDocs();
+const routeOf = (file) => {
+  const r = file.replace(/\.md$/, '').replace(/\/README$/, '/index');
+  return r.startsWith('docs/decisions/') ? r : r.replace(/\/\d+-([^/]+)$/, '/$1'); // 03-routing -> routing
+};
+for (const f of docFiles) ROUTES[f] = routeOf(f);
+const slugOf = (file) => path.basename(file, '.md');
 
 const urlOf = (route) => '/' + route.replace(/(^|\/)index$/, '') + (route.endsWith('index') ? '' : '/');
 
@@ -76,24 +92,28 @@ const urlOf = (route) => '/' + route.replace(/(^|\/)index$/, '') + (route.endsWi
 const overview = read('docs/README.md');
 const order = [];
 const orderTable = overview.split(/^## Read in this order\s*$/m)[1]?.split(/^## /m)[0] ?? '';
-for (const m of orderTable.matchAll(/^\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*(.*?)\s*\|\s*$/gm)) {
+for (const m of orderTable.matchAll(/^\|\s*\[([^\]]+)\]\(([^)#]+)[^)]*\)\s*\|\s*(.*?)\s*\|\s*$/gm)) {
   const label = m[1].trim();
-  const file = `docs/${m[2].trim()}`;
+  const file = path.posix.normalize(`docs/${m[2].trim()}`);
   const num = (label.match(/^(\d+)\s+/) || [])[1] || '';
-  order.push({ file, num, label: label.replace(/^\d+\s+/, '') });
+  if (!order.some((o) => o.file === file)) order.push({ file, num, label: label.replace(/^\d+\s+/, '') });
 }
-for (const f of docFiles) if (!order.some((o) => o.file === `docs/${f}`)) order.push({ file: `docs/${f}`, num: '', label: null });
+for (const f of docFiles) if (!order.some((o) => o.file === f)) order.push({ file: f, num: '', label: null });
 
+// Groups by folder, each in reading order: top-level pages, guides/, reference/, decisions/, then the project files.
+const inOrder = (pred) => order.map((o) => o.file).filter((f) => ROUTES[f] && pred(f));
+const decisionFiles = docFiles.filter((f) => /^docs\/decisions\/\d+-/.test(f));
 const GROUPS = [
-  { label: 'Start here', files: ['docs/README.md', 'docs/00-how-it-all-works.md', 'docs/feature-sheet.md', 'README.md', 'glossary'] },
-  { label: 'How it works', files: ['docs/01-architecture.md', 'docs/02-request-flow.md', 'docs/03-routing.md', 'docs/04-caching-and-sessions.md'] },
-  { label: 'Running it', files: ['docs/05-gpu-autoscaling.md', 'docs/06-auth-and-spend.md', 'docs/07-deployment.md', 'docs/08-reporting.md'] },
-  { label: 'Reference', files: ['docs/09-decisions.md', 'docs/10-how-it-decides.md', 'docs/11-evals.md'] },
+  { label: 'Start here', files: ['docs/README.md', ...inOrder((f) => /^docs\/[^/]+\.md$/.test(f) && f !== 'docs/README.md')] },
+  { label: 'Guides', files: inOrder((f) => f.startsWith('docs/guides/')) },
+  { label: 'Reference', files: inOrder((f) => f.startsWith('docs/reference/')) },
+  { label: 'Decisions', files: ['docs/decisions/README.md'].filter((f) => ROUTES[f]), collapsed: false,
+    sub: { label: 'Every decision', files: decisionFiles, collapsed: true } },
   { label: 'Project', files: ['ROADMAP.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md'] },
 ];
-// A doc added to the main repo later lands in Reference, in reading order.
-const grouped = new Set(GROUPS.flatMap((g) => g.files));
-for (const o of order) if (!grouped.has(o.file)) GROUPS[3].files.push(o.file);
+// Anything else (a folder added later) lands in Reference.
+const grouped = new Set(GROUPS.flatMap((g) => [...g.files, ...(g.sub?.files || [])]));
+for (const f of docFiles) if (!grouped.has(f)) GROUPS[2].files.push(f);
 
 // ---------------------------------------------------------------- link rewriting
 function rewriteLink(target, fromFile) {
@@ -210,6 +230,31 @@ function figureFor(source, out, title) {
   return `<figure class="mermaid-figure" data-wide="${natural > 760}"><div class="mermaid-scroll" tabindex="0" role="region" aria-label="Diagram, scrolls sideways on small screens">${svg}</div></figure>`;
 }
 
+// ---------------------------------------------------------------- hand-made SVGs, inlined so they follow the theme
+// A diagram drawn with docs/img/_kit.svg's classes (.bg, .card, .t, .line, ...) carries its own light and dark colours
+// for GitHub. Here its <style> is dropped and the site's CSS (.doc-figure in tokens.css) colours the same classes from
+// the theme, so it follows the site's light/dark switch. Ids get a per-figure prefix (markers repeat across files).
+let figureCount = 0;
+function inlineSvgs(md, fromFile) {
+  return splitFences(md).map((part) => part.code ? part.text : part.text.replace(/!\[([^\]]*)\]\(([^)\s]+\.svg)\)/g, (all, alt, target) => {
+    const rel = path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), target));
+    const file = path.join(REPO, rel);
+    if (!fs.existsSync(file)) return all;
+    let svg = fs.readFileSync(file, 'utf8');
+    if (!/class="(bg|card|t-strong)"/.test(svg)) return all; // not drawn with the kit: an <img> as before
+    const n = ++figureCount;
+    const vb = (svg.match(/viewBox="([^"]+)"/) || [])[1]?.split(/\s+/).map(Number);
+    svg = svg.replace(/<\?xml[^>]*>\s*/, '').replace(/<style>[\s\S]*?<\/style>\s*/, '')
+      .replace(/\bid="([^"]+)"/g, `id="f${n}-$1"`).replace(/url\(#([^)]+)\)/g, `url(#f${n}-$1)`)
+      .replace(/(href|aria-labelledby)="#?([^"]+)"/g, (m, attr, ids) => attr === 'href' ? `href="#f${n}-${ids.replace(/^#/, '')}"` : `${attr}="${ids.split(/\s+/).map((x) => `f${n}-${x}`).join(' ')}"`)
+      .replace(/<svg([^>]*?)\s(width|height)="[^"]*"/g, '<svg$1').replace(/<svg([^>]*?)\s(width|height)="[^"]*"/g, '<svg$1')
+      .replace(/<svg /, `<svg class="doc-svg" ${vb ? `style="max-width:${vb[2]}px"` : ''} `);
+    if (!/role="img"/.test(svg)) svg = svg.replace(/<svg /, '<svg role="img" ');
+    if (alt && !/aria-label(ledby)?=/.test(svg)) svg = svg.replace(/<svg /, `<svg aria-label="${alt.replace(/"/g, '&quot;')}" `);
+    return `\n<figure class="doc-figure"><div class="doc-figure-scroll" tabindex="0" role="region" aria-label="Diagram, scrolls sideways on small screens">${svg.trim().replace(/\n\s*/g, ' ')}</div></figure>\n`;
+  })).join('');
+}
+
 // ---------------------------------------------------------------- one markdown file to one page
 function firstParagraph(md) {
   for (const block of md.split(/\n{2,}/)) {
@@ -229,6 +274,7 @@ async function convert(file, { title, sidebarLabel, body: givenBody } = {}) {
   let pageTitle = title || (h1 ? h1[1].trim() : file);
   pageTitle = pageTitle.replace(/^\d+\s*[—–-]\s*/, '').replace(/\s*&\s*/g, ' and ');
   if (h1 && !givenBody) md = md.replace(h1[0], '').replace(/^\s+/, '');
+  md = inlineSvgs(md, file);
   md = rewriteLinks(md, file);
   // The repository is moving to therick/meritorder: links and clone commands point there. A quoted setting's
   // value in backticks (what the code ships today) is left as it is.
@@ -265,23 +311,31 @@ for (const f of ['roadmap.md', 'changelog.md']) fs.rmSync(path.join(CONTENT, f),
 fs.mkdirSync(GENERATED, { recursive: true });
 
 const labels = Object.fromEntries(order.map((o) => [o.file, o]));
-const LABELS = { 'docs/README.md': 'Overview', 'README.md': 'Quickstart', 'ROADMAP.md': 'Roadmap', 'CHANGELOG.md': 'Changelog',
-  'CONTRIBUTING.md': 'Contributing', 'SECURITY.md': 'Security', 'docs/feature-sheet.md': 'Feature sheet' };
+const LABELS = { 'docs/README.md': 'Overview', 'ROADMAP.md': 'Roadmap', 'CHANGELOG.md': 'Changelog',
+  'CONTRIBUTING.md': 'Contributing', 'SECURITY.md': 'Security policy', 'docs/feature-sheet.md': 'Feature sheet',
+  'docs/decisions/README.md': 'All decisions' };
+// A decision's label is its heading: "60. Pauses and the hour-long cache".
+const h1Of = (file) => (read(file).match(/^#\s+(.+)$/m) || [])[1]?.trim();
+for (const f of decisionFiles) LABELS[f] = (h1Of(f) || slugOf(f)).replace(/^0+(\d)/, '$1');
 
 for (const [file, route] of Object.entries(ROUTES)) {
   const o = labels[file];
   const sidebarLabel = LABELS[file] || o?.label || null;
-  const title = file === 'README.md' ? 'Quickstart' : file === 'docs/README.md' ? 'Merit Order docs' : undefined;
+  const title = file === 'docs/README.md' ? 'Merit Order docs' : undefined;
   write(route, await convert(file, { title, sidebarLabel }));
 }
 
-// The glossary, as its own page: the table from docs/README.md.
-const glossary = overview.split(/^## Glossary\s*$/m)[1]?.split(/^## /m)[0]?.trim();
-if (glossary) {
-  write('docs/glossary', await convert('docs/README.md', {
+// The glossary, as its own page too: the table under "## Glossary" in concepts.md (or the overview, before).
+for (const src of ['docs/concepts.md', 'docs/README.md']) {
+  if (!ROUTES[src]) continue;
+  const glossary = read(src).split(/^## Glossary\s*$/m)[1]?.split(/^## /m)[0]?.trim();
+  if (!glossary) continue;
+  write('docs/glossary', await convert(src, {
     title: 'Glossary',
-    body: `The words the docs use, as defined in the [docs overview](README.md#glossary).\n\n${glossary}\n`,
+    body: `The words the docs use, as defined in [${src === 'docs/README.md' ? 'the docs overview' : 'Concepts'}](${path.basename(src)}#glossary).\n\n${glossary}\n`,
   }));
+  GROUPS[0].files.push('glossary');
+  break;
 }
 
 // Anchors into the docs that name no heading: where the heading has grown ("#the-requests-view" for "The Requests view
@@ -320,16 +374,18 @@ const imgSrc = path.join(REPO, 'docs/img');
 if (fs.existsSync(imgSrc)) fs.cpSync(imgSrc, path.join(CONTENT, 'docs/img'), { recursive: true });
 
 // The sidebar, in the reading order of docs/README.md.
-const sidebar = GROUPS.map((g) => ({
-  label: g.label,
-  items: g.files.filter((f) => f === 'glossary' || ROUTES[f]).map((f) => {
-    if (f === 'glossary') return { label: 'Glossary', link: '/docs/glossary/' };
-    const o = labels[f];
-    const item = { label: LABELS[f] || o?.label || slugOf(f), link: urlOf(ROUTES[f]) };
-    if (o?.num) item.attrs = { 'data-num': o.num };
-    return item;
-  }),
-}));
+const itemFor = (f) => {
+  if (f === 'glossary') return { label: 'Glossary', link: '/docs/glossary/' };
+  const o = labels[f];
+  const item = { label: LABELS[f] || o?.label || slugOf(f), link: urlOf(ROUTES[f]) };
+  if (o?.num) item.attrs = { 'data-num': o.num };
+  return item;
+};
+const sidebar = GROUPS.map((g) => {
+  const items = g.files.filter((f) => f === 'glossary' || ROUTES[f]).map(itemFor);
+  if (g.sub && g.sub.files.length) items.push({ label: g.sub.label, collapsed: g.sub.collapsed, items: g.sub.files.map(itemFor) });
+  return { label: g.label, items };
+}).filter((g) => g.items.length);
 fs.writeFileSync(path.join(GENERATED, 'sidebar.json'), JSON.stringify(sidebar, null, 2));
 
 // ---------------------------------------------------------------- prices and scores for the savings calculator

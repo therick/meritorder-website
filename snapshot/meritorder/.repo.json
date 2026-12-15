@@ -1,5 +1,5 @@
 {
- "commit": "239e172c748c0927e440706a3ae63d3b27deef1b",
+ "commit": "8c13a55c53eea23558ee9061961ff3c9f93292ee",
  "dirs": [
   ".github",
   ".github/ISSUE_TEMPLATE",
@@ -15,8 +15,10 @@
   "design",
   "design/mockups",
   "docs",
-  "docs/html",
+  "docs/decisions",
+  "docs/guides",
   "docs/img",
+  "docs/reference",
   "docs/routing-eval",
   "scripts",
   "scripts/kind",
