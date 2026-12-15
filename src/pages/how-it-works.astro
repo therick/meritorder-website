@@ -130,7 +130,7 @@ const steps = [
         <h3>When a conversation outgrows its model</h3>
         <p>Length never raises the level. It only rules out models whose window can't hold the conversation plus the reply. A session that outgrows its model moves to one with room at the same level, paying one rebuild. Subagents keep their own routing state, so they don't knock the main conversation off its cache.</p>
         <h3>When a session reads something untrusted</h3>
-        <p>A web page, an issue or another tool result can carry instructions meant for the model. If a team turns this on, a session that has read a web page or search, or a result from an MCP server marked untrusted, is marked, and its later turns go only to the models that resist prompt injection best, even where a cheaper one would do. Risky tool calls in its answers, such as a download piped to a shell, can be held back. <a href="/docs/guides/access-and-budgets/#models-after-untrusted-content">How it decides</a>.</p>
+        <p>A web page, an issue or another tool result can carry instructions meant for the model. If a team turns this on, a session that has read a web page or search, or a result from an MCP server marked untrusted, is marked, and its later turns go only to the models that resist prompt injection best, even where a cheaper one would do. Risky tool calls in its answers, such as a download piped to a shell, can be held back. <a href="/docs/guides/security/#models-after-untrusted-content">How it decides</a>.</p>
       </div>
     </div>
   </div>

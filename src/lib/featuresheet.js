@@ -25,7 +25,9 @@ export const rows = tableLines.slice(2).map(cells);
 
 // Paragraphs between the table and the notes (Martian), the numbered notes, and the closing paragraphs and lists.
 const afterTable = section.slice(section.lastIndexOf(tableLines[tableLines.length - 1]) + tableLines[tableLines.length - 1].length);
-const [beforeNotes, notesAndRest] = afterTable.split(/\*\*Notes\*\*/);
+// The notes start at a "**Notes**" line or a <details> block ("Notes and sources"); the block's tags are dropped.
+const [beforeNotes, notesAndRestRaw = ''] = afterTable.split(/\*\*Notes\*\*|<details>\s*\n<summary>[^<]*<\/summary>/);
+const notesAndRest = notesAndRestRaw.replace(/<\/details>/, '');
 export const aside = beforeNotes.trim().split(/\n\n/).filter(Boolean).map((p) => inline(p.replace(/\n/g, ' ')));
 
 const noteBlock = notesAndRest.split(/\n\*\*What this shows\.\*\*/)[0];
