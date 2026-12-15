@@ -2,6 +2,289 @@
 
 ## Unreleased
 
+- Docs rewritten to be shorter and easier to follow, about a third shorter overall: a 5-minute [quickstart](docs/quickstart.md), a
+  [concepts](docs/concepts.md) page, task guides in `docs/guides/` (new: [connect your tools](docs/guides/connect-your-tools.md),
+  [speech and HIPAA](docs/guides/speech-and-hipaa.md), [security](docs/guides/security.md)), `docs/reference/` (with
+  [status](docs/reference/status.md): what's verified live), and one file per decision in `docs/decisions/`, each with
+  its status. Diagrams are SVGs that follow light and dark themes. Old paths: `docs/00-…11-*.md` moved (the website
+  redirects its old pages); the generated `docs/html/` pages are gone, since the website renders the docs.
+  `scripts/check_docs_links.py` (and a test) checks every link and anchor between the docs.
+
+## 0.1.0 (2026-12-13)
+
+Features are frozen from here until the live checks in [ROADMAP.md](ROADMAP.md) pass (0.2.0). Still pre-production:
+most of it is tested only against mocks of each provider's API. Upgrading from 0.0.1 runs
+migrations 21 to 31 (`meritorder migrate`); read the upgrade notes below first, migration 31's in particular.
+
+- Medical and dental visit transcription: HIPAA-only routing, live speech to text, and GPUs for speech on a schedule
+  (#79–#81):
+  - **HIPAA** (decision 111).
+    - Backends say `hipaa: true` (and `batch.hipaa`) only under a BAA you signed; never inferred.
+    - `teams.<name>.data_policy` applies `hipaa`, `zero_retention` and `allowed_providers` to every request of a team.
+      `X-MeritOrder-HIPAA: required` adds it to one request, and a header can only tighten a team's policy.
+    - Under HIPAA nothing is kept: no response cache, no stored responses or conversations, no samples, no provider
+      error text in logs or alerts. Provider-run tools are refused. Content hashes are keyed. Batches are deleted
+      after 1 day.
+  - **Live speech to text** (decision 113).
+    - `stream=true` on `/v1/audio/transcriptions`.
+    - `/v1/realtime?intent=transcription` speaks OpenAI's Realtime transcription protocol. Backends: OpenAI, Azure
+      OpenAI, self-hosted vLLM, Amazon Transcribe Medical (off unless `MERITORDER_TRANSCRIBE_MEDICAL=true`) and
+      Deepgram.
+    - A failing backend is replaced without closing the client's socket: untranscribed turns are replayed, and lost
+      audio is reported as a gap event. A session returns to the GPU when it has room.
+    - Each backend is billed for its own seconds.
+  - **GPUs for speech** (decision 112).
+    - Transcription models on self-hosted GPUs, sized by audio seconds and streams.
+    - `serve.schedule` keeps replicas warm in business hours.
+    - Spot replicas start only when expected savings, after the chance of preemption, beat the start. A preemption
+      reruns the math on other regions and GPU types, then on-demand, then the API.
+    - A HIPAA GPU deployment must be on AWS over a private path with encrypted disks.
+- Console: Dispatch's main column (merit order, live dispatch) and its sidebar (needs attention, GPU fleet, backends)
+  stack on their own, so a long alert list no longer leaves a gap above "Live dispatch". Repeated alerts of one kind
+  show as one line with a count ("Prices changed (9)"), five at a time with "Show all"; switched-off backends are one
+  line. Side-by-side panels on Reports, Security and Work match heights.
+- Alerts and the GPU activity log name people by display name or email, not their user id: GPU stop, pin, resume and
+  back-to-automatic alerts, personal budget and spend-spike alerts, the "All GPUs are stopped" notice, and the reason a
+  stopped GPU backend gives. GPU controls keep the id (`paused_by`, `by`) and add the name (`paused_by_name`,
+  `by_name`); `GET /v1/admin/gpu/events` adds `actor_name`.
+
+- A review of #66–#71, with each finding proved by a failing test (#73–#75):
+  - **Upgrade notes.**
+    - Migration 31 adds a unique index on a batch job's provider id. It stops if two jobs already follow one provider
+      batch; docs/02 says how to clear the wrong one.
+    - Anthropic and OpenRouter batch requests carry the job's id in their `custom_id`. Results that name another job
+      are not settled, and the batch is given back with an alert.
+    - A batch job whose provider batch can't be told apart from another's is held with an alert, never failed at no
+      cost. `meritorder batch job <id> --adopt <provider id> | --fail` decides it.
+    - With structured output asked on OpenRouter, the gateway adds no reasoning effort of its own
+      (`require_parameters` would rule out providers that don't take it).
+  - **Batches.**
+    - Two jobs can't adopt one provider batch.
+    - A lookup that runs out of pages can't tell, rather than saying there's no job.
+    - A switched-off backend's jobs wait for it.
+    - 408 and 520–524 on a create call are unclear, not refusals.
+  - **Code interpreter.**
+    - Each container a reply ran in is charged at its own size.
+    - A stream cut off after hosted calls charges them.
+    - Only ids shaped like OpenAI's are looked up.
+    - Replies aren't held for the size lookup.
+  - **Routing.**
+    - A capability filter (structured output, images, tools) decides over models that can run.
+    - A failed price list never lowers what a model can do.
+    - `strict` only for schemas OpenAI's strict mode takes.
+    - Schemas sent to Claude are closed, or asked for in words when Claude can't take them.
+    - The refusal says which models are known to give the option and which may.
+  - **SCIM.** `excludedAttributes` takes the URN form, and `attributes=` is honoured.
+- The gaps left after the third audit, and live checks on a real GPU and a real Entra tenant (#66–#71):
+  - **Upgrade notes.**
+    - A batch job whose create call got no clear answer (a timeout, a 502/504) is no longer sent to the next route.
+      The gateway looks it up at the provider by its tag and adopts it, or fails it at no cost after an hour
+      (decision 108).
+    - A request for structured output (`response_format`, Responses `text.format`, Anthropic `output_config.format`)
+      is routed only to models that give it. A named model known not to give it is a 400 that names the option
+      (decision 109).
+    - OpenAI's code interpreter is priced and sent: one 20-minute container session per container in a reply, at its
+      size ($0.03 for 1 GB to $1.92 for 64 GB, from OpenAI's page of 8 December 2026). A container named by id is
+      charged at the size OpenAI reports for it (decision 110).
+    - Base images, Compose services and CI service containers are pinned by digest; Renovate keeps them current.
+  - **Batches.** A failed submit deletes its upload (OpenAI-style files, the Gemini Files API, the GCS and S3 input).
+  - **Kubernetes.**
+    - The chart's Role lets the controller list InferenceServices, and Deployments for llm-d. Its cleanup sweep got a
+      403 every cycle without it.
+    - CI runs the chart on a kind cluster.
+  - **GPUs.** KV-cache affinity follows a hybrid model's full-attention group. On Qwen3.5 it followed a Mamba group
+      and saw 528 cached tokens where vLLM reused 6,336. Found on a Lambda A10.
+  - **SCIM.** Reading one group honours `excludedAttributes=members`. The Entra setup in docs/06 is checked against
+    a real tenant.
+  - **Codex.** The "Model metadata for `auto` not found" warning stays. docs/04 says why, and gives a Codex-side
+    workaround.
+- A third audit: six code reviews and three end-to-end tests with the real SDKs, Claude Code and Codex (#59–#64). The
+  ones that change behaviour:
+  - **Upgrade notes.**
+    - `meritorder` commands a person runs (`usage`, `setup`, `batch`, `export`, ...) no longer read a `.env` from the
+      folder they're run in, so a cloned repository can't point them, or Claude Code, at another host (decision 105).
+    - The compressor and embedder refuse to start without their key unless bound to localhost, and in Compose they
+      get only their own key and `HF_TOKEN`, not the whole `.env`.
+    - A saved configuration can't use `${...}` inside a `*_env` or `*_file` secret reference.
+    - SCIM: map Entra's `objectId` to `externalId` (docs/06 lists the steps). A SCIM group gives its team and role by
+      its `externalId` only, never by its name.
+    - Anthropic's `inference_geo` and `speed`, and OpenAI's hosted tools, are refused or left out unless the route
+      prices them (`price.option_multipliers`, `price.hosted_tool_per_1k`; decision 104). The shipped OpenAI routes
+      price web search ($10 per 1,000 calls) and file search ($2.50), from OpenAI's page of 8 December 2026
+      (decision 107).
+    - A malformed request (a string where an object or a list goes, `max_tokens: "ten"`) is a 400 naming the field.
+      `n` above 1 is refused on backends that write one reply; `auto` leaves them out.
+  - **Money.**
+    - Thinking that a provider counts outside `completion_tokens` (Gemini on Vertex) is billed as output (decision
+      106).
+    - A reply with no usage is estimated, not free.
+    - A reply cut off and sent again elsewhere keeps a row for the first attempt.
+    - A GPU batch hand-off reaches a provider once.
+    - The per-request limit counts the prompt at the cache-write price.
+    - OpenAI's hosted-tool calls are counted and priced.
+  - **Security.**
+    - A secret file named by a saved configuration is checked again when it's read.
+    - SCIM deactivation reaches the record sign-in made.
+    - Two-factor can't be turned on with an API key.
+    - Redaction reads text documents and tool-call inputs.
+    - Signing keys aren't fetched for every forged token.
+    - `meritorder accounts create` withdraws open links when it changes a role.
+    - The MCP gateway calls only tools the server lists.
+  - **Routing.**
+    - An image mid-task re-routes at the task's level.
+    - A data-policy outage is a 503 that names the policy, not a 403.
+    - A tier's level holds when a session outgrows its model.
+    - Evals skip a backend's 401/403/404 instead of grading them.
+    - A quality feed that loses models keeps their scores (decision 102).
+    - Alias patterns no longer match sibling models (`-lite`, `-mini`).
+  - **Breakers.**
+    - A backend that breaks every stream after its first words is skipped.
+    - Ten soft failures in a row from one caller close a route for 60 seconds, not doubling.
+  - **Operations.**
+    - Each worker step runs on its own.
+    - Webhook alerts that fail are retried.
+    - Eval runs have a lease.
+    - Migrations take a lock.
+    - The controller's Deployment is recreated, not rolled.
+    - The NetworkPolicy lets the release's own pods reach the gateway.
+    - `meritorder transcribe` works.
+    - Budgets show cents.
+  - **Formats.**
+    - Non-streaming replies keep logprobs and citations.
+    - Stored and unstored WebSocket turns keep their history.
+    - Gemini gets file URLs as files.
+    - Compression leaves file reads alone.
+    - Anthropic `search_result` blocks become text.
+    - Codex's model-list request is answered in Codex's format.
+- A second audit: the first audit's fixes reviewed again, and the learned router, reports, the console, batches and
+  the Responses WebSocket read for the first time (#53–#57). The ones that change behaviour:
+  - **Upgrade note: KV events on Kubernetes.** `serve.kv_events: true` with `provisioner: kubernetes` no longer loads
+    unless `serve.kv_events_private_network: true` says a NetworkPolicy keeps the events port private: the events
+    carry every request's token ids. On SkyPilot the events no longer leave the replica except through its keyed gate
+    (decision 98).
+  - **GPUs.** A Kubernetes resource with another install's label is never adopted or deleted. Idle connections can't
+    lock the controller's lease renewal out of a replica gate. The scale-in wait starts again with each run.
+  - **MCP gateway.** The request sent upstream is the one that was checked; duplicate keys, and keys like `Method`
+    beside `method`, are refused.
+  - **Moderation** reads every prompt not yet read, not only at the start of a task.
+  - **Breakers.** Media requests count failures under their caller. `routing.breaker_soft_failures` (10) opens a
+    breaker after that many 403s or 404s in a row with no success between, so a one-key install isn't left on a dead
+    backend. A failure after a stream was committed to, or a cut-off stream, now counts against the backend.
+  - **Prices.** Every priced field (cache, per page, per image, long-prompt tiers, batch) is held when it moves more
+    than tenfold, and a list that can't be fetched once doesn't start the 24 hours again (decision 99).
+    `meritorder prices` applies the same hold.
+  - **Ledger.** Every ledger row (embeddings, media, cache hits too) goes through the retry queue. Rows written late
+    mark their hour, and the hourly rollup and the ClickHouse copy redo it, so long reports no longer miss them
+    (decision 100). After upgrading, run `meritorder worker --backfill` once to recover hours missed before.
+  - **Learned router.** One user is at most `routing.learned.max_user_share` (5%) and one team at most
+    `max_team_share` (50%) of a training run, never less than twice an equal share (decision 101). A hint sent on every
+    turn isn't a raised floor; stateless templated calls aren't "given up on"; a stale success layer falls back to the
+    prior; only the newest `keep_models` (20) versions are kept. A `reasoning` or `output_config` that isn't an object
+    is a 400.
+  - **Streams and shutdown.** Keepalives are timed from the last bytes sent to the client. On SIGTERM a Responses
+    WebSocket turn finishes instead of being cut. Compose waits 60 s for open streams (`stop_grace_period` 90s), so a
+    one-gateway restart isn't down for minutes; Helm keeps 570/600.
+  - **Batches** are capped at `batches.max_requests` (50,000; 100,000 for Anthropic) and `batches.max_file_mb` (200),
+    and planning a big file no longer holds the event loop. `GET /v1/files` pages with `after`.
+  - **Console.** Team leads see their own team's alerts and shared ones (price changes, held prices, GPU tier
+    changes), not the organization's. Held media prices show their unit price on the Models page. The sign-in page
+    shows fixed messages for SSO errors. `/docs` and `/redoc` are off unless `MERITORDER_API_DOCS=on`.
+    `meritorder export --format csv` guards against spreadsheet formulas.
+- Audit follow-ups: a PDF sent to `/v1/ocr` as `image_url` goes to Mistral as a document; judged-label replays and
+  their judge keep the request's data policy; `/v1/responses` input items that aren't objects get a 400 naming the
+  item, not a 500; the response guard keeps parallel tool calls on one index apart; `/v1/admin` requests are
+  authenticated before their body is read; the Models page shows price changes held by the refresh's sanity check;
+  Azure Document Intelligence add-ons that cost extra are refused unless the route prices them
+  (`price.per_page_addons`, decision 97).
+- An audit of the whole gateway (security, routing, the proxy path, scaling, media, the MCP gateway, the console and
+  docs), with every finding fixed and covered by a test (#44–#49). The ones that change behaviour:
+  - **Keys.** A team lead creates keys only for themselves or for people already on their team as users; a lead's key
+    stops working if its person moves team. Batches and their files belong to a person on a team. A password link
+    asks for the two-factor code when two-factor is on (decision 96).
+  - **`provider_options`** only adds a provider's own options: a key naming a standard field, a routing field or
+    anything priced (`model`, `n`, `quality`, `input`, `document`, ...) is refused by name.
+  - **Nothing is recorded as free that wasn't:** transcriptions and speech with no reported length are estimated, a
+    provider error or a cut-off after content is estimated, an embeddings reply without usage is estimated, and
+    OpenRouter's unknown price (`-1`) is unpriced, not $0. `n` and `service_tier` count toward the per-request limit
+    (`priority` is refused until a tier price exists).
+  - **Streams.** A stream that ends without the provider's end marker is a failure (502, the client gets its format's
+    error event), not a finished answer. After `routing.stream_commit_seconds` (10) with no content, the gateway sends
+    the headers and keepalives, so reasoning models don't trip idle timeouts (decision 91).
+  - **Breakers.** A 403 or 404 that may be about one request fails over for that request only; it opens the shared
+    breaker after 3 from at least 2 callers in 5 minutes (decision 92).
+  - **Re-routing** (prompt too long, cost limit) keeps moderation's `safe_models`, `untrusted_models` and the pinned
+    backend. Side calls (count_tokens, moderation, the work classifier, the audit, batch embeddings) follow the
+    caller's data policy; moderation that the policy rules out refuses or routes safe, never waves through
+    (decision 94). Moderation reads every user turn not yet checked.
+  - **Prices.** A model whose list has no cache-read price is ranked and billed at the input price for cached tokens.
+    A refreshed price that moves more than tenfold is held for 24 hours and alerted. The `embed` tier stays on the
+    model it first resolved to (decision 93).
+  - **MCP gateway.** Every `tools/call` is checked (an id-less one is refused); answers are parsed and written again,
+    whatever their content type, BOM or line separators; keys are scanned in full, object keys included; a server's
+    `instructions` are pinned like a tool (decision 90).
+  - **GPUs and shutdown.** A deployment's record is kept in Postgres too, so a Redis restart no longer deletes warm
+    replicas or leaves them unbilled (decision 95). SkyPilot scale-in waits and drains. On SIGTERM the gateway waits for
+    open streams (`MERITORDER_SHUTDOWN_SECONDS`, Helm `terminationGracePeriodSeconds` 600, Compose 10 minutes) and
+    writes their ledger rows; a failed ledger write is retried from a bounded queue.
+  - **Spend counters** are corrected under steady traffic.
+  - **Smaller:** screening patterns run in linear time; `/oauth/*` bodies are capped at 64 KB; JSON nested too deeply is
+    a 400; the eval API takes built-in suites only; cached Anthropic replies with thinking replay correctly; parallel
+    tool calls on one index stay separate; the response cache keeps only natural finishes; `meritorder setup` and the
+    CLI fail with one line, not a traceback.
+- A stored Responses chain or conversation keeps its image turns: the next turn can refine the image, and a chat model
+  later in the chain gets the conversation with "[an image]" where one was.
+- Images in a chat: a chat request whose model is an image model, or that asks with `modalities: ["image"]`, gets an
+  image back in its own format (OpenAI's `message.images`, Anthropic `image` blocks, Responses `image_generation_call`),
+  streamed or not. The latest user message is the prompt; its images, or else the assistant's last image, are changed,
+  so a thread refines one picture turn by turn. Every image model works, image-only ones included; `image_config` takes
+  the images API's options (decision 89).
+- `meritorder image PROMPT [--edit FILE ...] -o out.png`: an image from a prompt, or images changed by one, from a shell.
+- Every endpoint is provider-neutral (decision 88; docs/reference/architecture.md#provider-neutral-by-design). Each kind's
+  standard options are declared per provider and per model (`capabilities.py`, a model's `features`); a request asking
+  for one a model can't honor goes to a route that can, or is refused naming the option and the models that can, never
+  served without it. `/v1/capabilities` lists every kind's standard options and each model's features (also `/v1/routes`,
+  the Models page, the config editor). `provider_options` passes a provider's own options through on every media
+  endpoint, tagged on the ledger. The shipped OpenAI transcription models declare what OpenAI's API takes from each.
+- A PDF in a chat request routed to Gemini on Vertex AI's OpenAI-compatible endpoint is sent as an `image_url` data
+  URL, which that endpoint reads; it refused the `file` part the gateway sent before.
+- OCR on any provider: Azure Document Intelligence (`azure-read`, `azure-layout`, on the Foundry key; off until
+  `MERITORDER_AZURE_DOCINTEL=true`) and any chat model that reads images and PDFs (`gemini-ocr`, `claude-ocr`, or an OCR
+  model on your own vLLM), beside Mistral. One reply for all: `bbox` (0 to 1) beside the pixel coordinates on every
+  block, word and image, and `include_words` for every word with its box and confidence. Response headers name the
+  provider and what the reply contains. `meritorder ocr --words --provider-option KEY=VALUE`.
+- A chat request carrying images, PDFs, audio or video goes, under `auto` and tiers, only to models that read them:
+  the others are ruled out as a too-small window is, and with none at the level the best that does is taken. What each
+  model reads (`inputs`) comes from OpenRouter's and LiteLLM's lists, or the config; `/v1/models`, `/v1/routes`, the
+  Models page and the config editor show it (decision 87). A media model named on a chat endpoint now gets an error
+  naming its endpoint, not "an embedding model".
+- Rerank: `POST /v1/rerank` (and `/v2/rerank`), Cohere's API, which Jina, vLLM, OpenRouter and LiteLLM share. Cohere Rerank
+  5 Pro and Fast, Voyage Rerank 3 and Qwen3 Reranker through OpenRouter (prices from its rerank list, cost as reported),
+  and Cohere's, Voyage's and Jina's own APIs once their keys are set. Priced by token or per search. No model means the
+  `rerank` tier (decision 86).
+- Images: `POST /v1/images/generations` and `/v1/images/edits`, OpenAI's API (JSON or its multipart upload), on OpenAI
+  (GPT Image 2.6 Sunburst and Flare), Gemini (Nano Banana 2.1, 3.1 Flash Image, on the Gemini API or Vertex AI) and
+  OpenRouter (FLUX 3.1 and Klein, Seedream 5.5, and the rest of its image models). Priced by token, or by the cost
+  OpenRouter reports; OpenRouter image prices are read from its image endpoints list. The most a request can cost is
+  worked out from `n`, size and quality first. No model means the `image` tier (decision 86).
+- Text to speech: `POST /v1/audio/speech`, OpenAI's API, on Mistral (Voxtral TTS, per character) and Gemini (3.8 Flash
+  and Flash Lite TTS on the Gemini API or Vertex AI, by token; WAV or PCM), and any OpenAI-shaped speech server. A
+  model's `defaults` fill fields a request leaves out (Voxtral's voice). Secret scanning covers the text. No model means
+  the `speech` tier (decision 86).
+- A kind's tier (`embed`, `ocr`, `transcription`, `speech`, ...) picks the cheapest model with a backend that's on: a
+  cheaper model whose backends are all off (no key) no longer wins it and leaves the tier with nowhere to go.
+- Speech to text: `POST /v1/audio/transcriptions`, OpenAI's API (so its SDKs and LiteLLM work), on OpenAI (GPT
+  Transcribe, GPT-4o Transcribe Diarize) and Mistral (Voxtral Small and Mini Transcribe 3). Every response format
+  works on both: the gateway writes subtitles and speaker segments from Voxtral's JSON. Priced by the second of audio, or
+  by token where the provider bills tokens; the audio's length is read from the file first, so the per-request limit
+  holds. `meritorder transcribe FILE` for agents; screening counts its output as untrusted. No model means the new
+  `transcription` tier, the cheapest (decision 86).
+- The groundwork for media endpoints (`media.py`): model kinds `transcription`, `speech`, `image` and `rerank`, each
+  with a tier; prices per second, character, image and search, and per token of images and audio, read from LiteLLM's
+  list; a `units` column on the ledger (migration 29, ClickHouse and Parquet included) shown in Reports by model,
+  Requests and the live feed; the Models page and the config editor show and edit them.
+- Bedrock routes only for models its Messages API serves: Claude Opus 5.5 stays; Haiku 5.5, Sonnet 5.5 and Fable
+  5.2 are gone, since `bedrock-mantle` answered "does not exist" for them in every region checked (2 Dec). They still
+  go to Anthropic, Foundry, Vertex AI and OpenRouter.
 - Agents sign in to the MCP gateway in the browser (OAuth 2.1): `claude mcp login <server>` or `codex mcp login <server>`
   opens the console, the person approves it, and the agent gets an hour's access token and a refresh token that work
   only on `/mcp/<server>`. No key in the agent's config. A sign-in lasts `auth.agent_sign_in_days` (30); My usage lists
