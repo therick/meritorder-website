@@ -22,7 +22,7 @@ measurement, it says so.
 |---|---|---|
 | [Cheapest qualifying route](#cheapest-qualifying-route) | The cheapest model at or above the work's level, priced for the whole session | Haiku 19× cheaper than Sonnet for a level-3 session |
 | [Sticky sessions and caching](#sticky-sessions-and-prompt-caching) | Cache markers added, sessions kept where their cache is | $0.01 instead of $0.25 after a 20-minute pause |
-| [Expected total cost](#expected-total-cost-the-default) | Counts a failure's cost to a person; escalates a struggling task (opt-in) | $3.08 vs $3.63 per finished task |
+| [Expected total cost](#expected-total-cost-the-default) | Counts a failure's cost to a person; escalates a struggling task (opt-in) | $3.08 vs $3.68 per finished task |
 | [Reasoning effort](#reasoning-effort-by-level) | Low effort for simple work | $0.005 per 1,000 reasoning tokens not written |
 | [Compression](#tool-output-compression-that-keeps-the-cache) | Long tool output shortened the same way every turn | $0.10 less on a 100,000-character test log |
 | [Batches](#batch-prices-and-spare-gpu-capacity) | Work that can wait at batch prices or on idle GPUs | $75 instead of $150 |
@@ -43,17 +43,17 @@ priced for three turns:
 
 | Route | Score | Estimate for 3 turns |
 |---|---|---|
-| Claude Sonnet 5.5 on Anthropic (the shipped savings baseline, `baseline_model: claude-sonnet`) | 3.9 | $0.115 |
+| Claude Sonnet 5.6 on Anthropic (the shipped savings baseline, `baseline_model: claude-sonnet`) | 4.6 | $0.122 |
 | Gemini 4 Argon (Vertex, OpenRouter) | 3.4 | $0.102 |
 | GPT-6.1 Terra (Azure, OpenAI) | 4.2 | $0.051 |
-| **Claude Haiku 5.5 on Anthropic, Bedrock, Vertex or Foundry (chosen)** | 3.0 | **$0.0060** |
-| Claude Haiku 5.5 on OpenRouter | 3.0 | $0.0064 |
+| **Claude Haiku 5.5 on Anthropic, Bedrock, Vertex or Foundry (chosen)** | 3.0 | **$0.0064** |
+| Claude Haiku 5.5 on OpenRouter | 3.0 | $0.0067 |
 
 Each row is the router's own estimate (`Router.estimate`). Sonnet's prices: input $2, cache read $0.10, 5-minute write
 $2.50, 1-hour write $4, output $10 per million tokens. The estimates count a pause of 5 to 60 minutes on one later turn
-in ten (decision 60), which is why Haiku's 1-hour cache on the direct backends wins. Haiku is about 19 times cheaper than
+in ten (decision 60), and OpenRouter's 5.5% fee for buying credits (decision 118), which is why Haiku goes direct. Haiku is about 19 times cheaper than
 Sonnet here. A level-4 agent task ("fix the race condition") with 80,000 tokens goes to GPT-6.1 Terra at $0.116 for
-three turns, against $0.499 on Claude Opus 5.5 through Anthropic, Bedrock, Vertex or Foundry. A request that names a
+three turns, against $0.562 on Claude Opus 5.5 through Anthropic, Bedrock, Vertex or Foundry. A request that names a
 model always gets that model; Merit Order only picks the cheapest of its routes.
 
 ### Sticky sessions and prompt caching
@@ -64,7 +64,7 @@ at least 10% plus $0.01 (`routing.switch_margin_pct`, `switch_margin_usd`), and 
 On the shipped Claude backends (`cache_ttl_seconds: 3600`) a session's first turn gets a 5-minute cache and later turns
 a 1-hour one (decision 53). Subagents keep their own routing state.
 
-**Worked example** (arithmetic from Claude Sonnet 5.5's list prices). A 100,000-token conversation adding 2,000 tokens
+**Worked example** (arithmetic from Claude Sonnet 5.6's list prices). A 100,000-token conversation adding 2,000 tokens
 a turn: the 1-hour cache costs $0.003 more per turn, and after a 20-minute break the next turn reads the prefix for
 $0.01 instead of writing it again for $0.25. Moving an 80,000-token Claude Opus 5.5 session to a cold Claude backend
 would cost $0.61 to rebuild, against $0.044 a turn where it is. Checked live: gateway-added Claude caching, turns 2+ at
@@ -80,13 +80,13 @@ corrections lower the model's chance and the task escalates when continuing woul
 (opt-in) counts tokens only.
 
 **Worked example** ([Routing](guides/routing.md)). A 30,000-token coding:3 task puts $0.11 at stake: Claude Haiku
-($0.0060 a try, 70%) comes to ~$0.055 to finish, against GPT-6.1 Terra's ~$0.07 ($0.051 a try, 82%), so Haiku goes. A
+($0.0064 a try, 70%) comes to ~$0.055 to finish, against GPT-6.1 Terra's ~$0.07 ($0.051 a try, 82%), so Haiku goes. A
 level-5 agent task goes to Gemini 4 Carbon ($0.26 a try) rather than Claude Fable ($1.07). With cost per success,
-DeepSeek V4.1 Flash (a 62% chance) costs $0.0018 a try and $0.0051 per success, against Haiku's $0.0086, and for
+DeepSeek V4.1 Flash (a 62% chance) costs $0.0018 a try and $0.0053 per success, against Haiku's $0.0091, and for
 level-5 coding Gemini 4 Carbon comes to $0.85 per success against Claude Fable 5.2's $1.53. On the routing simulator
-(2,000 tasks, $15 per failed attempt), expected total cost spends $0.40 in model spend per finished task against the
-threshold's $1.01, and no more on any kind of work; it finishes 97.7% of tasks against 97.5%, at $3.08 against $3.63
-per finished task in total ($3.40 for always-Sonnet). The cascade finishes 0.1 points more at the same $3.08 and a
+(2,000 tasks, $15 per failed attempt), expected total cost spends $0.41 in model spend per finished task against the
+threshold's $1.05, and no more on any kind of work; it finishes 97.7% of tasks against 97.5%, at $3.08 against $3.68
+per finished task in total ($3.46 for always-Sonnet). The cascade finishes 0.1 points more at $3.09 and a
 third more model spend, so it stays opt-in.
 
 ### Reasoning effort by level
@@ -98,23 +98,30 @@ reasoning tokens a level-1 question doesn't write saves $0.005. It isn't reporte
 
 ### Tool-output compression that keeps the cache
 
-Off by default, per team, tool results only. **The rules** (`compression: {enabled: true}`) strip terminal codes,
-collapse repeated lines, and keep the first 60% and last 40% of anything over 24,000 characters (`max_chars`,
-`head_fraction`); results under 4,000 characters (`min_chars`) and file reads (`skip_tools`) are left alone. **The model**
-(`compression.model`, LLMLingua-2 in its own service) drops the least useful words from prose. Each result is cut the
-same way every turn, so the prompt cache holds.
+Off by default, per team, tool results only: it can cost more than it saves when an agent goes back for what was cut.
+**The rules** (`compression: {enabled: true}`) strip terminal codes,
+collapse repeated lines, and cut results of 32,000 characters or more to 24,000 (`max_chars`): the first 60% and last 40%
+(`head_fraction`), plus the first failures in between; results under 4,000 characters (`min_chars`) and file reads
+(`skip_tools`) are left alone. **Rules for commands** (`compression.commands`) turn passing tests into a count and list
+a repeated compiler error once with every place. **The model** (`compression.model`, LLMLingua-2 in its own service)
+drops the least useful words from prose. **Line picking** (`compression.lines`) has a cheap model choose which lines of a
+command's long output to keep; it never rewrites one, and file contents and diffs are left alone. Each result is cut the same way every turn, so the prompt cache holds. **To see
+whether it helps**, `compression.holdout` sends a random share of sessions uncompressed, and Reports → Compression
+compares what whole sessions cost and how often their tasks succeed.
 
 Illustration: a 100,000-character test log becomes about 24,000 characters, roughly 25,000 fewer tokens: on Claude
-Sonnet 5.5, $0.10 less on the turn it arrives and $0.0025 less on every later turn. Measured on the published
+Sonnet 5.6, $0.10 less on the turn it arrives and $0.0025 less on every later turn. Measured on the published
 LLMLingua-2 models, the model removes 5 to 13% of a web page, docs or search result, and nearly nothing from code, logs
-and JSON. Whether agents still succeed on compressed results hasn't been measured.
+and JSON. With Claude Haiku 5.5 picking lines for Claude Sonnet 5.6, live sessions on made-up tasks cost 31% to 43% less when the agent
+printed everything in full, with every task done right, and showed no clear difference when it shortened its own output. Nothing
+has been measured on real work yet.
 
 ### Batch prices and spare GPU capacity
 
 OpenAI's Batch API and Anthropic's Message Batches, each request routed among providers' batch APIs (ten supported)
 and running GPUs' spare capacity. GPU work runs at low priority, never starts a GPU, and moves to a batch API after 12
 hours. Batch APIs cost about half the live price (Moonshot 40% off, xAI 20%). Illustration: 10,000 summaries of 5,000
-tokens in and 500 out on Claude Sonnet 5.5 cost $150 live and $75 at the batch price. Tested against mocks only.
+tokens in and 500 out on Claude Sonnet 5.6 cost $150 live and $75 at the batch price. Tested against mocks only.
 
 ### Self-hosted GPUs at break-even
 

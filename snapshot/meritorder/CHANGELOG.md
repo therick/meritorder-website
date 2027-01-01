@@ -2,6 +2,105 @@
 
 ## Unreleased
 
+- **Line picking** (`compression.lines`, per team, off by default): a cheap model such as Claude Haiku picks which lines of a
+  command's long output to keep. It never rewrites a line, and leaves source files, documents and diffs alone. In live
+  tests with Claude Sonnet doing the work, sessions cost 31% to 43% less when the agent printed everything in full, its own cost
+  counted, and showed no clear difference when the agent shortened its own output ([decision 122](docs/decisions/122-a-cheap-model-picks-the-lines.md)).
+- **OpenRouter's fee for buying credits now counts as part of its prices** (`purchase_fee_pct` on a backend; 5.5% as
+  shipped, its Standard plan). At the same list price, a direct provider is now the cheaper route, where before the
+  faster one won. Recorded OpenRouter costs and budget use go up by the fee. On its Business plan set
+  `MERITORDER_OPENROUTER_FEE_PCT=8`; with your own provider keys there, 0
+  ([decision 118](docs/decisions/118-count-the-fee-for-buying-credits.md)).
+- **Claude's 1-hour cache is used only where it's expected to be cheaper** than the 5-minute one: long sessions in teams
+  that pause. Every session on a direct backend used to move to it on its second turn, which made Claude write the whole
+  prompt again at twice the input price instead of reading it. Clients that set their own cache markers, such as Claude
+  Code, weren't affected ([decision 120](docs/decisions/120-an-hours-marker-rewrites-the-cache.md)).
+- **Compression no longer makes small cuts.** A long tool result is shortened to `max_chars` only when that takes out at
+  least a quarter of it: from 32,000 characters at the default, where it was 24,000. In a test, agents spent an extra turn
+  reading what a smaller cut had removed, and sessions cost 21% more
+  ([decision 121](docs/decisions/121-only-cut-what-saves-a-quarter.md)).
+- Fixed: OpenRouter's higher prices for long prompts weren't read (Claude Haiku 5.5 costs five times as much from 100,000
+  tokens, GPT-6 up to twice from 272,000). A long prompt looked cheaper there than on a direct provider, so a session could
+  leave its warm cache and pay more. Prices correct themselves at the worker's next refresh.
+- The routing scorecard is rerun with Claude's real cache costs and OpenRouter's fee and long-prompt prices. Always-Claude costs
+  about 9% more model spend than published; the default still comes out cheapest in total, at $3.08 per finished task.
+- Claude Opus 5.5 on Bedrock goes through the global endpoint, at list price; the in-region one costs 10% more and is the
+  second choice. **To keep Claude in one region, remove the `global.` routes.**
+- Fixed: after an upgrade that moved a model to a new version, its routes had no price, and so weren't used, until the
+  worker next refreshed prices.
+- The shipped Claude Sonnet routes now serve Sonnet 5.6, on every provider, at Sonnet 5.5's prices. Epoch's data puts it
+  at 4.6 for coding and 4.2 for general work (5.5: 3.9 and 3.5), above Opus 5.5 at half the price, so `auto` may pick it
+  more. What changes for you:
+  - A request for `claude-sonnet-5-5` gets 5.6, and the response says so. To keep 5.5, name it in the model's routes.
+  - It always thinks, and its default effort is `medium` where 5.5's was `high`. Turning thinking off gives low effort.
+  - **Microsoft Foundry needs a `claude-sonnet-5-6` deployment, and Bedrock the model's agreement accepted** in the AWS
+    account. Until then those routes are skipped.
+- Claude through Amazon Bedrock's `bedrock-runtime` endpoint (`flavor: bedrock-runtime`, the shipped `bedrock-runtime`
+  backend): Sonnet, Haiku and Fable, which `bedrock-mantle` doesn't serve, and Opus 5.6 and Sonnet 5.6 once you route to
+  them ([deployment guide](docs/guides/deployment.md#claude-on-bedrock)). Checked live with
+  Sonnet 5.5, Sonnet 5.6 and Haiku 5.5. A model AWS hasn't opened to the account, whose agreement isn't accepted, or that needs its data retention turned on (Fable
+  5.2, Opus 5.6), is skipped alone, on both Bedrock backends. `MERITORDER_BEDROCK=false` turns off both Bedrock backends.
+- Ready for Claude Opus 5.6 and Sonnet 5.6: thinking turned off becomes low effort on both, and their
+  `schema_enforcement_failed` stop reaches OpenAI clients as `length`, never as a finished tool call. Opus's
+  shipped routes still name 5.5.
+- Fixed: Claude Opus on `bedrock-mantle` was priced 10% too low. AWS charges a tenth more for in-region Claude than for
+  its global profiles.
+- Load tests (admin only), on the console's new Load test page. The worker sends traffic through the deployment's
+  real path (load balancer, every gateway replica, auth, Postgres, Redis, routing, compression, the ledger) to a built-in
+  fake provider, so nothing is charged and no provider is called. "Find capacity" raises the load step by step until
+  the time the gateway adds or the error rate passes a limit; "Hold a load" keeps one steady. Results: requests a
+  second, time added, errors by kind (rate limits apart), the spread across replicas, and how many gateway replicas
+  your busiest minute of the last week needs. A switch applies the team's rate limits, to see them under load. Test
+  requests cost $0 and teach the router nothing; their ledger rows show as backend `load-test`
+  ([deployment guide](docs/guides/deployment.md#load-test), [decision 114](docs/decisions/114-load-tests-use-a-fake-provider.md)).
+  Migration 32 adds the `load_tests` table; `MERITORDER_LOAD_TESTS=off` turns the worker's runner off.
+- Faster with many open streams. Connections to each provider are split into pools of 32 (httpx's single pool checks
+  every connection each time a request starts or ends): with 864 requests open at once, one gateway process went from 81
+  to 270 requests a second, and from a 9 s typical wait to 7 ms added. The default cap on open connections to one
+  provider rises from 500 to 2,000 per process (`MERITORDER_UPSTREAM_MAX_CONNECTIONS`; kept alive: 200), since agents'
+  streams last long. The gateway now runs on uvloop and httptools. `MERITORDER_WORKERS=auto` starts one process per CPU
+  the container may use. The load test's generator uses small pools too, and starts each step's clients spread out:
+  before, its own pool was the limit and it reported about half the real capacity
+  ([performance](docs/guides/deployment.md#performance-and-scaling)).
+- Terraform for production on AWS, in `deploy/aws/production`: EKS in Auto Mode, RDS for PostgreSQL (Multi-AZ),
+  ElastiCache for Valkey, provider keys in Secrets Manager synced by External Secrets (never in Terraform's state),
+  EKS Pod Identity for Claude on Bedrock, an ALB with TLS from ACM and timeouts set for long streams, DNS by
+  ExternalDNS, and the chart. About $410–540 a month at idle ([README](deploy/aws/production/README.md)). A draft:
+  `terraform plan` succeeds on a real account, but it hasn't been applied yet. CI checks its formatting and validates it.
+- Work-type rules are about 3 to 5 times cheaper on a prompt that matches none (0.45–0.7 ms down to 0.13–0.16 ms per
+  task start, on a 2,000-character prompt): a type's regex only runs when the prompt contains one of the words every
+  match of it needs. Answers don't change; a prompt with non-ASCII text runs every regex, as before.
+- Measure whether compression helps: `compression.holdout` sends a random share of a team's sessions uncompressed, and
+  Reports → Compression compares what whole sessions cost and how often their tasks succeed
+  (`GET /v1/reports/compression`, `meritorder usage --compression`,
+  [decision 116](docs/decisions/116-compression-measured-by-a-holdout.md)). No verdict before 100 sessions on each side.
+  Off by default.
+- Works alongside [rtk](docs/guides/connect-your-tools.md#shorter-command-output-with-rtk), a separate tool that shortens
+  command output on a person's machine: its short test and build results now count in coding outcomes (a failing Vitest
+  or Jest run was read as a pass). RSpec and Minitest failure counts are read too.
+- Compression can shorten what test runners, compilers and linters print (`compression.commands`, per team, off by
+  default): runs of passing tests become a count, and one error in many places becomes one line that lists every place.
+  Failures stay. On output made of these, 77–95% is removed. The gateway reads the command from the tool call, so Claude
+  Code, Codex and pi need nothing installed, and an agent gets the full text with `MERITORDER_RAW=1` before a command
+  ([rules for commands](docs/guides/caching-and-sessions.md#rules-for-commands),
+  [decision 117](docs/decisions/117-rules-for-known-commands.md)).
+- Compression's rules no longer cut the failures out of long tool results. Past `max_chars` they kept only the start and
+  end, so a failed test in the middle of a long run was lost. The first failures in between (failed tests, compiler and
+  linter errors, exceptions, `ERROR` log lines) now stay, with the lines around them, in up to a quarter of `max_chars`
+  ([the rules](docs/guides/caching-and-sessions.md#the-rules)). Output without failures is cut as before. A session open
+  during the upgrade may miss its prompt cache once.
+- How often sessions pause for 5 to 60 minutes, which routing uses to credit 1-hour caches, is now shown by team:
+  Reports → Learned router, `meritorder router report`, and the `meritorder_session_pause_share` metric.
+- GPUs: `serve.vast_direct` reaches Vast replicas on a public port instead of the SSH tunnel. Off by default: it's plain
+  HTTP, so prompts and the replica's key travel unencrypted. It hasn't run on a real Vast machine yet
+  ([GPU guide](docs/guides/gpus.md#vast-without-the-tunnel)). Replicas whose port is blocked now stay on their tunnel
+  instead of dropping out every few cycles.
+- ClickHouse on a replicated cluster of your own: `reporting.clickhouse.cluster` creates the ledger copy's tables on
+  every server, with writes that wait for a majority of the replicas. Off by default, for one shard only; an existing
+  copy moves over by a backfill into a new database ([reporting guide](docs/guides/reporting.md#a-replicated-cluster),
+  [decision 115](docs/decisions/115-clickhouse-replicated-cluster.md)). Tested on three replicas on one machine, not
+  across machines.
+- Security updates: vite 6.4.6 (used only to build the console) and transformers 5.26.0 (used only by the compressor).
 - Docs rewritten to be shorter and easier to follow, about a third shorter overall: a 5-minute [quickstart](docs/quickstart.md), a
   [concepts](docs/concepts.md) page, task guides in `docs/guides/` (new: [connect your tools](docs/guides/connect-your-tools.md),
   [speech and HIPAA](docs/guides/speech-and-hipaa.md), [security](docs/guides/security.md)), `docs/reference/` (with

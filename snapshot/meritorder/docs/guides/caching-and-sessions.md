@@ -24,7 +24,7 @@ every move ([the cost function](routing.md#the-cost-function)).
 
 | Backend | How it caches | What the gateway does |
 |---|---|---|
-| Anthropic, Bedrock, Vertex, Foundry (Claude) | Explicit `cache_control` breakpoints, 5 min or 1 h | Turns on automatic caching (top-level `cache_control`) if the client set no breakpoints; the hour from a session's second turn ([below](#how-long-claude-keeps-a-cache)) |
+| Anthropic, Bedrock, Vertex, Foundry (Claude) | Explicit `cache_control` breakpoints, 5 min or 1 h | Turns on automatic caching (top-level `cache_control`) if the client set no breakpoints; an hour only in long sessions where it's cheaper ([below](#how-long-claude-keeps-a-cache)) |
 | Claude through OpenRouter | Only when asked, with `cache_control` | Keeps a client's own breakpoints when translating; adds automatic caching only when there are none. Counted as a saving only if the client hadn't asked |
 | OpenAI, Azure | Automatic above about 1k tokens | Sets `prompt_cache_key` to the conversation's thread on backends with `supports_prompt_cache_key` |
 | Gemini (API, Vertex, OpenRouter) | Implicit, plus explicit context caches | Keeps the prefix stable; reads `cachedContentTokenCount` on the native API |
@@ -36,16 +36,18 @@ Claude caches for 5 minutes, or an hour when a marker says `"ttl": "1h"`; each r
 2× input to write instead of 1.25×, and matters when a person steps away or a tool runs long.
 
 - **Gateway markers.** On a backend with `cache_ttl_seconds` 3600 or more (the shipped Claude backends), a session's
-  first turn gets 5 minutes and later turns an hour. A one-off request never reads its cache, so an hour would double
-  its write premium for nothing. Set 300 to stay at 5 minutes.
+  first turn gets 5 minutes, and later turns an hour where the router expects that to be cheaper: long sessions in teams
+  that pause ([decision 120](../decisions/120-an-hours-marker-rewrites-the-cache.md)). Set 300 to stay at 5 minutes.
+- **Switching costs a rewrite.** A marker for an hour can't read a cache written for 5 minutes: the whole prompt is
+  written again at 2× input. The other way round reads as usual. If your client sets its own markers, keep to one
+  lifetime for the conversation.
 - **Client markers** go as they are (Claude Code: an hour on its system prompt, 5 minutes on the conversation).
 - **Pricing.** 1-hour writes cost `cache_write_1h` (LiteLLM's `cache_creation_input_token_cost_above_1hr`, else 2×
   input). A session is warm on a backend for as long as its last marker asked.
 
 **Does the hour pay?** For a 100,000-token conversation adding 2,000 tokens a turn, the hour costs about 1,500 tokens'
-worth more per turn and saves about 115,000 per 5–60 minute pause: worth it if more than one turn in 75 follows such a
-pause. An agent that never pauses pays about 12% more per turn for nothing (30% on Fable); its harness can set its own
-5-minute markers, as the eval runner does.
+worth more per turn and saves about 115,000 per 5–60 minute pause: worth it, once the cache is an hour's, if more than
+one turn in 75 follows such a pause. Getting there from a warm 5-minute cache costs about 195,000. The router makes this comparison for each session, with the pauses it has seen in your team.
 
 ## Keeping the prefix byte-stable
 
@@ -130,17 +132,19 @@ scheduler reads the same KV events, `replica_affinity` is off unless you set it.
 ## Compressing tool results
 
 The harness resends the original tool output every turn, so compression must turn it into the same bytes every time,
-on every gateway, or the cache misses. Both methods are off by default, per team, and touch **tool results only**.
+on every gateway, or the cache misses. All three methods touch **tool results only** and are off by default: an agent that
+goes back for what was cut can cost more than the cut saved. Turn them on per team, and [check that they help](#does-it-help).
 
-| | Rules | Model-based (LLMLingua-2) |
-|---|---|---|
-| What it does | Strips terminal codes and trailing spaces, collapses blank and repeated lines, keeps head and tail of huge outputs | Drops the least useful words from prose (web pages, docs) |
-| Same bytes every turn because | It's deterministic | Each result is decided once and the decision stored |
-| Stores | Nothing | Character ranges cut, never text |
-| Needs | Nothing | The `meritorder compressor` service ([deployment](deployment.md)) |
-| Turn on | `compression: {enabled: true}` | `compression: {model: {enabled: true}}`, and `compressor.url` |
+| | Rules | Line picking | Model-based (LLMLingua-2) |
+|---|---|---|---|
+| What it does | Strips terminal codes and trailing spaces, collapses blank and repeated lines, keeps head and tail of huge outputs | A cheap model picks which lines of a command's long output to keep | Drops the least useful words from prose (web pages, docs) |
+| Same bytes every turn because | It's deterministic | Each result is decided once and the decision stored | Each result is decided once and the decision stored |
+| Stores | Nothing | Line numbers left out, never text | Character ranges cut, never text |
+| Needs | Nothing | A cheap chat model, such as Claude Haiku | The `meritorder compressor` service ([deployment](deployment.md)) |
+| Turn on | `compression: {enabled: true}` | `compression: {lines: {enabled: true, model: claude-haiku}}` | `compression: {model: {enabled: true}}`, and `compressor.url` |
 
-When both are on, the rules run first.
+Turn on the rules with either of the others, not all three. The rules run before LLMLingua-2. Output that line picking cut
+skips the rules; what it left whole goes through them.
 
 ### The rules
 
@@ -150,14 +154,107 @@ A tool result of `min_chars` (4,000) characters or more is rewritten:
 2. Trailing spaces and tabs are removed.
 3. Three or more line breaks become two.
 4. Three or more identical lines become one and `[previous line repeated N more times]`.
-5. Past `max_chars` (24,000), the first 60% (`head_fraction`) and last 40% are kept, with
-   `[... N lines, M characters omitted by Merit Order ...]` between.
+5. A result that `max_chars` (24,000) makes at least a quarter shorter, so one of 32,000 characters or more, is cut to it:
+   the first 60% (`head_fraction`) and last 40% are kept, with
+   `[... N lines, M characters omitted by Merit Order ...]` between. If the middle reports failures (failed tests,
+   compiler and linter errors, exceptions, `ERROR` log lines), the first of them are kept too, with the 2 lines before
+   and 6 after each. They get up to a quarter of `max_chars`, taken from the head and tail.
 
 Results of the tools in `compression.model.skip_tools` are left exactly as they came, by both methods: by default
 `read`, `read_file`, `readfile`, `view`, `view_file`, `open_file`, `notebookread` and `str_replace_based_edit_tool`
 (any case, globs allowed), since an agent's exact-match edits come from them. A file read with `cat` through a shell
 goes through the rules: add the shell tool if your agents edit from it. Changing settings mid-session costs one cache
 miss.
+
+### Rules for commands
+
+`compression: {enabled: true, commands: true}` adds two rules for the output of test runners, compilers and linters. The
+gateway reads the command in the agent's tool call, so it works for Claude Code, Codex and pi with nothing to install.
+
+- **Runs of passing tests and build steps** become one line: `[93 lines of passing or skipped tests omitted by Merit
+  Order; ...]`. Failures and everything else stay.
+- **The same error in several places** becomes one line listing every place:
+  `error TS2304: Cannot find name 'foo'. [6 places: src/a.ts:1:5, 2:5, 3:5; src/b.ts:1:5, 2:5, 3:5]`.
+
+Both need three lines or more, and apply from 1,000 characters rather than `min_chars`. Measured on real output, with
+one failure in 120 tests or two errors in 72 places each:
+
+| Output | Characters | Less |
+|---|---|---|
+| `go test -v` | 6,078 → 282 | 95% |
+| `tsc` | 9,810 → 1,128 | 89% |
+| `node --test` | 9,406 → 1,101 | 88% |
+| `cargo test` | 3,952 → 901 | 77% |
+
+These were made to have a lot to remove. Quiet output (`pytest -q`) hardly changes, and tool output is only part of a
+prompt, most of it read from the cache, so expect a much smaller share off the bill.
+
+**Which commands.** pytest, unittest, jest, vitest, mocha, `node --test`, `go test|build|vet`, `cargo
+test|build|check|clippy`, `npm|pnpm|yarn|bun test|build|lint`, make, Maven, Gradle, dotnet, ctest, tsc, mypy, pyright, ruff,
+flake8, pylint, eslint, biome, golangci-lint, gcc, clang, javac and a few more, also through `uv run`, `npx`, `timeout` and
+the like. Every part of the command must be one of these or print next to nothing (`cd`, `echo`). A pipe to `tail`, `head`,
+`tee` or `cat` is fine. With any other (`grep`), or a quoted script, the general rules apply alone.
+
+**Getting the full output.** An agent puts `MERITORDER_RAW=1` before the command and runs it again; the first note in each
+result says so. No rule touches that result, whatever its length. The gateway keeps no copy to fetch.
+
+### Line picking
+
+The rules can't know which lines of a log matter to the task. A cheap model can: it gets the task, what the agent just
+said, the command and the numbered output, and answers with the lines to keep. It never writes a line itself, so nothing
+the agent reads is reworded ([decision 122](../decisions/122-a-cheap-model-picks-the-lines.md)).
+
+```yaml
+teams:
+  platform:
+    compression:
+      lines:
+        enabled: true
+        model: claude-haiku     # required: a configured chat model the team may use
+        min_chars: 4000         # shorter output, or under 20 lines, isn't sent to it
+        deadline_ms: 5000       # not back by then: the output goes whole, for good
+        max_usd_month: 20       # optional: past it, output goes whole
+```
+
+For a 300-line log, the picker might answer `1-3, 95, 149-153`. The agent then reads this, on this turn and every later one:
+
+```text
+[291 of 300 lines of this output were left out by Merit Order as routine. To see some, print just those lines of it with sed -n 'A,Bp'; MERITORDER_RAW=1 before a command keeps all of its output.]
+(lines 1 to 3, as printed)
+[lines 4-94 left out as not needed for the task]
+(line 95)
+[lines 96-148 left out as not needed for the task]
+(lines 149 to 153)
+[lines 154-300 left out as not needed for the task]
+```
+
+**When to turn it on.** For teams whose agents print long output in full: logs, test runs, build output. An agent resends the
+whole conversation every turn, so each line cut is saved again on every later turn. Where agents already shorten their own
+output with `head`, `tail` or `grep`, there is little left to cut.
+
+- **What is cut.** Only what a shell command printed. Source files, documents and diffs (`cat app.py`, `git diff`) stay
+  whole, and so do web pages, MCP results and file readers' results. Log and other output files (`.log`, `.txt`, `.out`,
+  `.csv`, `.jsonl`) can be cut.
+- **Getting lines back.** A note says which lines are missing. The agent prints them, or runs the command again with
+  `MERITORDER_RAW=1` before it. If the same output comes back after a cut, it stays whole.
+- **Only where it can pay.** The model doing the work must cost at least 5 times the picker per input token, and the cut
+  must take out a quarter of the output. On GPUs, where tokens cost nothing extra, it's skipped.
+- **The same every turn.** The choice is stored in Redis by tool call for `compressor.ttl_seconds` (6 hours), renewed on
+  use. Output that already went out whole stays whole. After a failure the picker isn't asked for 30 seconds.
+- **Where the output goes.** To the picker's model, as a request of the team: its allowed models and backends, its budgets
+  and the caller's data policy apply. Secrets that [screening](security.md) redacts are redacted first. Not used under HIPAA,
+  in evals or in load tests.
+- **What it costs** is in the ledger as the user `line-picker:<team>`, under the session's id, and comes off
+  `savings_compression_model`. A cut request is tagged `compression: lines`. Metrics:
+  `meritorder_line_picks_total{result}`, `meritorder_line_pick_seconds`.
+
+**What it saved in tests**, with Claude Sonnet 5.6 doing the work, Claude Haiku 5.5 picking and its cost counted. The sessions were
+short and made up, and every task was done right on both sides. Yours may save less: [check](#does-it-help).
+
+| | Agent prints everything | Agent shortens its own output |
+|---|---|---|
+| Live, as built (9 sessions) | 31% to 43% less | No clear difference: 17% more and 2% less |
+| Prototype (16 pairs) | 40% less | 11% less |
 
 ### Model-based (LLMLingua-2)
 
@@ -200,13 +297,57 @@ It batches up to `--batch-size` (50) 512-token chunks and uses the container's C
 `MERITORDER_COMPRESSOR_THREADS`). A request for another model gets 409.
 
 **Savings**: removed tokens new this turn at the input price, older ones at the cache-read price, in the ledger's
-`savings_compression` (rules) and `savings_compression_model`, with the tag `compression: rules|model`. Metrics:
+`savings_compression` (rules) and `savings_compression_model`, with the tag `compression: rules|lines|model`. Metrics:
 `meritorder_compression_model_results_total{result}`, `meritorder_compressor_duration_seconds`.
+
+### Does it help?
+
+The savings above are what the removed tokens would have cost. They don't show an agent running a command again because
+something it needed was cut. To find out, send some sessions uncompressed and compare
+([decision 116](../decisions/116-compression-measured-by-a-holdout.md)):
+
+```yaml
+teams:
+  platform:
+    compression: {enabled: true, holdout: 0.2}   # one session in five goes uncompressed; 0 (default) to 0.5
+```
+
+A session is drawn at random when it starts and keeps its side to the end, on every gateway, so its prompt cache holds.
+Its subagents share it. Every request is tagged `compression_arm` (`compressed` or `held_out`) and
+`compression_holdout` (the share). Only sessions the client names take part: Claude Code, Codex and pi do, and so does
+anything that sends `X-Session-Id`. Evals, load tests and the gateway's own requests don't.
+
+**Reports → Compression** (admins; leads for their team), `GET /v1/reports/compression?days=30` or
+`meritorder usage --compression` compares whole sessions, by team and for admins all together:
+
+- **Cost, turns and tokens per session**, everything included: extra turns, cache reads and writes, failed tries.
+- **Tasks that succeeded**, from the [outcome signals](routing.md#the-learned-router): tests or builds failing at the end, a
+  correction, sent again, a raised level, stopped. It needs `routing.learned.mode` at `shadow` or `route`. The signals
+  are read from the request as the client sent it, so compression can't change them.
+- **A verdict**, with 99% intervals: *helps* (cheaper, and success at most 2 points lower), *hurts* (dearer, or tasks
+  succeed less often), *cheaper, success unknown*, *no clear answer yet*, or *not enough data yet* (under 100 sessions on
+  either side).
+
+In a test with a scripted agent, compressed sessions did as well as uncompressed ones, but small cuts cost more than they
+saved, and an agent that shortened its own output left almost nothing to remove
+([decision 121](../decisions/121-only-cut-what-saves-a-quarter.md)). Expect the most from agents that print long test runs in full.
+
+What to know when reading it:
+
+- **It takes many sessions.** Expect roughly 700 a side to see a 20% difference in cost and 2,800 for 10%, and about as
+  many again to say tasks succeed as often. These are estimates; it depends on how much your sessions vary.
+- A session counts from 6 hours after it began. One that began before the period isn't counted, nor one that changed
+  sides because the share changed. The page says how many.
+- Differences count each session up to the 99th percentile, so a few huge ones don't decide. The averages shown are
+  uncapped.
+- Held-out sessions save nothing meanwhile. Set it back to 0 once you have the answer; a session it moves misses its
+  prompt cache once.
+- What line picking costs is in the cost. The compressor service's own hardware isn't.
 
 ### Measured on the published models
 
 With `scripts/bench_compressor.py` on an Apple M4 Max laptop (13 November 2026; no NVIDIA GPU measured, and no check
-yet that agents still succeed on compressed results). At the default rate it removes 0% of code, logs, diffs and JSON,
+yet on real traffic that agents still succeed on compressed results: [measure it on yours](#does-it-help)). At the default rate it removes 0% of code, logs, diffs and JSON,
 about 6% of a web page or search results, and 13% of long prose.
 
 | Service, p50 / p95 | 4k characters | 16k | 48k |

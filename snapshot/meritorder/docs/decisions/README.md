@@ -86,6 +86,10 @@ What operators notice, and what would make us revisit it.
 | 13 | [Opt-in response cache may store responses](013-opt-in-response-cache.md) | Accepted |
 | 16 | [Deterministic, rule-based compression first](016-rule-based-compression-first.md) | Accepted |
 | 46 | [Model-based compression: our own LLMLingua-2 service, each result decided once, cuts stored by content hash](046-model-based-compression-llmlingua.md) | Accepted |
+| 117 | [Rules for the output of known commands, read from the tool call](117-rules-for-known-commands.md) | Accepted |
+| 118 | [Count the fee for buying credits as part of the price](118-count-the-fee-for-buying-credits.md) | Accepted |
+| 119 | [Claude's cache lasts an hour only where that's expected to be cheaper](119-the-cheaper-cache-lifetime.md) | Amended by [120](120-an-hours-marker-rewrites-the-cache.md) |
+| 120 | [Moving a warm 5-minute Claude cache to an hour is priced as a full rewrite](120-an-hours-marker-rewrites-the-cache.md) | Accepted |
 | 51 | [The Responses API's stored mode: opt-in per team, the gateway holds the conversation, sealed, for a retention the operator sets](051-responses-api-stored-mode.md) | Amended by [54](054-responses-api-over-websocket.md), [111](111-hipaa-routing-and-team-policy.md) |
 | 53 | [Claude's 1-hour cache from a session's second turn, priced at its own write price](053-claude-one-hour-cache.md) | Amended by [60](060-one-hour-cache-credited-for-pauses.md) |
 | 60 | [The 1-hour cache credited with the pauses it bridges, from each team's observed pauses](060-one-hour-cache-credited-for-pauses.md) | Accepted |
@@ -158,7 +162,11 @@ What operators notice, and what would make us revisit it.
 | 47 | [ClickHouse holds a copy of the ledger for large reports; Postgres stays the record](047-clickhouse-copy-of-the-ledger.md) | Accepted |
 | 70 | [Attribution is tags: Claude Code's agent labels recorded as tags, 32 tags a request, and a capabilities answer for services](070-attribution-is-tags.md) | Amended by [72](072-tiers-route-listing-data-policy.md) |
 | 78 | [Work types for reports: each task labeled once, by rules or a local embedding model](078-work-types-for-reports.md) | Accepted |
+| 115 | [A replicated ClickHouse cluster: majority writes, and reads that see them](115-clickhouse-replicated-cluster.md) | Accepted |
 | 100 | [Late ledger rows say which hour to recompute; the rollup remembers where it stopped](100-late-ledger-rows-mark-hours.md) | Accepted |
+| 116 | [Whether compression helps is measured by holding sessions out at random](116-compression-measured-by-a-holdout.md) | Accepted |
+| 121 | [A long result is cut only when that takes out at least a quarter of it](121-only-cut-what-saves-a-quarter.md) | Accepted |
+| 122 | [A cheap model picks which lines of long output to keep, and never rewrites them](122-a-cheap-model-picks-the-lines.md) | Accepted |
 
 ## Evals
 
@@ -168,6 +176,7 @@ What operators notice, and what would make us revisit it.
 | 30 | [Measured scores on the same scale as published ones, from hard tasks only](030-measured-scores-on-published-scale.md) | Accepted |
 | 34 | [Evals try failed requests again, and reruns fill in what a run skipped](034-eval-retries-and-rerun-fill-in.md) | Accepted |
 | 35 | [A codebase suite: real changes from this repository's history, graded by their own tests](035-codebase-suite-from-repo-history.md) | Accepted |
+| 114 | [Load tests run the real path with a built-in fake provider](114-load-tests-use-a-fake-provider.md) | Accepted |
 
 ## Media and speech
 

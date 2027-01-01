@@ -132,6 +132,10 @@ CI renders the chart and validates it with kubeconform on every change, and it h
 cluster. Managed clusters (EKS, GKE, AKS) and External Secrets, Reloader and workload identity in a real cluster are
 not yet checked: see [status](../reference/status.md).
 
+**On AWS**, [`deploy/aws/production`](../../deploy/aws/production/README.md) is Terraform for all of it: EKS in Auto
+Mode, RDS for PostgreSQL, ElastiCache for Valkey, Secrets Manager through External Secrets, Pod Identity for Bedrock, an
+ALB with ACM and Route 53, and the chart. About $410–470 a month at idle. It's a draft that no one has applied yet.
+
 ## GPUs on your Kubernetes cluster
 
 The controller can run open models on the cluster's own GPUs (`provisioner: kubernetes`, through KServe or llm-d). How
@@ -237,9 +241,23 @@ Add the network hop and **two Redis round trips**: one pipeline for budgets, rat
 save the session. With Redis in the same zone that should be about 0.5–2 ms (an estimate, not measured). Ledger writes,
 counters and telemetry happen after the response. Models take 0.3–2 s to first token.
 
-**Throughput:** about **1,100 requests/s per process** (one CPU core), scaling nearly linearly: 7,100 requests/s with 8
-processes on one machine also running Redis, Postgres and the load generator. Gateways share only Redis and Postgres, so
-add pods or `--workers` (`MERITORDER_WORKERS`). Open streams are cheap; CPU per request is the limit.
+**Throughput:** about **1,100 requests/s per process** (one CPU core) against in-process mocks, scaling nearly linearly:
+7,100 requests/s with 8 processes on one machine also running Redis, Postgres and the load generator. With a real HTTP
+upstream that answers in 2.9 s, so the gateway also holds the provider connection, one process took **about 280
+requests/s with 1,700 requests open at once**, a new task on every request (15 December). Below that it added about 10 ms
+to the typical request:
+
+| Open at once | Requests/s | Added, typical / slowest 1% | Gateway CPU |
+|---|---|---|---|
+| 432 | 136 | 9 / 77 ms | 38% |
+| 864 | 270 | 7 / 98 ms | 42% |
+| 1,728 | 278 | 2.1 s / 8.3 s (CPU bound) | 88% |
+
+Gateways share only Redis and Postgres, so add pods, or processes with `--workers` (`MERITORDER_WORKERS`: a number, or
+`auto` for one per CPU the container may use). Each process keeps its own Prometheus metrics, so on Kubernetes keep one
+process per pod and let the autoscaler add pods. Connections to a provider are split into pools of 32: httpx's single
+pool checks every connection each time a request starts or ends, which with hundreds of open streams took most of a
+process (at 864 open: 81 requests/s and a 9 s typical wait before the split).
 
 <details><summary>CPU cost of each feature (<code>scripts/bench_load.py</code>, 14 November)</summary>
 
@@ -273,7 +291,7 @@ spending $300k a month on LLMs makes about 5–50 requests/s. For months of repo
 
 | Pool, per process | Default | Setting |
 |---|---|---|
-| Upstream, per backend (a stream holds one) | 500 | `MERITORDER_UPSTREAM_MAX_CONNECTIONS`, `MERITORDER_UPSTREAM_KEEPALIVE` (100) |
+| Upstream, per backend (a stream holds one; past it, requests wait) | 2,000 | `MERITORDER_UPSTREAM_MAX_CONNECTIONS`, `MERITORDER_UPSTREAM_KEEPALIVE` (200) |
 | Redis (waits for a free connection) | 200 | `MERITORDER_REDIS_MAX_CONNECTIONS` |
 | Postgres | 10 | `MERITORDER_DB_POOL_SIZE`; with many processes, put PgBouncer in front |
 
@@ -287,6 +305,74 @@ spending $300k a month on LLMs makes about 5–50 requests/s. For months of repo
 
 Larger bodies get a 413 before the handler reads them. The admin API checks the key or session before reading a body.
 An ingress in front needs room too (nginx: `nginx.ingress.kubernetes.io/proxy-body-size`).
+
+## Load test
+
+A load test measures this deployment, as it runs, at no cost. It sends requests through your load balancer, every
+gateway replica, auth, Redis, routing, compression and the ledger. Only the provider is replaced: a built-in fake answers
+on the timing you choose. Admins start one on the console, or with the API:
+
+```bash
+curl -X POST https://gateway.example.com/v1/admin/load-tests \
+  -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"mode": "ramp", "team": "default", "body": "mixed", "start_concurrency": 4, "max_concurrency": 256}'
+```
+
+The worker runs it, one test at a time, with a temporary key for you on that team. A ramp starts at
+`start_concurrency` clients and adds half as many again every `step_seconds`. It stops at the first step that breaks
+`stop_at`, at `max_concurrency`, or when `duration_seconds` runs out. Poll `GET /v1/admin/load-tests/{id}` for the
+steps, and `POST /v1/admin/load-tests/{id}/cancel` to stop.
+
+> [!NOTE]
+> A load test never calls a real provider and never costs anything. Budgets, spend counters, router speeds, the learned
+> router, judged labels, exploration, backend health and the response cache never see it. Each request still writes its
+> ledger row, with backend `load-test` at $0 and the `load_test` tag ([decision 114](../decisions/114-load-tests-use-a-fake-provider.md)).
+
+### Reading the results
+
+Each step reports, for its concurrency:
+
+| Field | What it is |
+|---|---|
+| `rps`, `requests`, `ok` | Requests finished a second, in all, and without error |
+| `errors` | `rate_limited` (429), `server` (other errors, streams cut off), `timeout`, `connection` |
+| `latency_ms`, `ttft_ms` | What a client saw: the whole request, and the first text of a stream |
+| `added_ms` | The gateway's time: each request's time less the fake's own (`ttft_ms` + `output_tokens` / `tokens_per_second`). Includes the network to the gateway |
+| `before_ms` | The part of `added_ms` before the provider call, as the gateway reports it |
+| `replicas` | Requests per gateway replica, by host name (`MERITORDER_REPLICA` overrides it) |
+
+`capacity` is the last step that held, with `limited_by`: `latency`, `errors`, `rate_limits`, `max_concurrency` or
+`time`. The `recommendation` compares it with your busiest minute of real traffic in the last 7 days:
+`replicas_needed = max(2, ceil(peak_rps × 2 / per_replica_rps))`. One test can't tell whether the gateway or the
+database is the limit. Add a replica and test again: if capacity doesn't rise, Postgres or Redis is the limit.
+
+Each step's clients start at random moments over one fake reply's time, so they don't arrive in waves. The fake answers
+inside the gateway, so the test doesn't hold connections to a provider: the gateway's provider pools
+(`MERITORDER_UPSTREAM_MAX_CONNECTIONS`, [above](#performance-and-scaling)) are measured only by real traffic.
+
+### Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `mode` | `ramp` | `ramp` finds capacity; `steady` holds `concurrency` for `duration_seconds` |
+| `team` | `default` | Whose routing, compression and rate limits apply |
+| `body` | `chat` | `chat` (a short turn, ~1k tokens), `agent` (12 tool results, ~28k tokens) or `mixed` (80/20) |
+| `stream` | `true` | Stream every request, or none |
+| `apply_rate_limits` | `false` | `true` counts the test against the team's per-minute limits, which real people on it share |
+| `fake.ttft_ms` | 400 | The fake's time to first token (0–10,000) |
+| `fake.tokens_per_second` | 80 | Its writing speed (1–2,000) |
+| `fake.output_tokens` | 200 | Its reply's length (1–4,000) |
+| `start_concurrency`, `max_concurrency` | 4, 256 | The ramp's first and last step (up to 2,000) |
+| `step_seconds` | 20 | Each ramp step (10–120) |
+| `concurrency` | 32 | A steady test's clients |
+| `duration_seconds` | 120 | The whole test's limit (ramp 60–900, steady 30–900) |
+| `stop_at.p99_added_ms`, `stop_at.error_rate` | 250, 0.01 | A step past either one breaks: the ramp stops there |
+
+The worker sends the load from one process to `MERITORDER_GATEWAY_URL` (the gateway Service on Helm). Point it at the
+load balancer so the test spreads like real traffic. `MERITORDER_LOAD_TESTS=off` turns the runner off. If the
+generator's own event loop falls behind, the recommendation says so: its numbers then understate capacity.
+
+To measure one feature's CPU cost on one machine, use `scripts/bench_load.py` instead.
 
 ## Stopping a gateway
 
@@ -456,13 +542,39 @@ Any long random string works for these keys: `openssl rand -base64 32`.
 
 | Models | Config | Identity |
 |---|---|---|
-| Claude on Bedrock | `auth: {type: aws_sigv4, service: bedrock-mantle, region: …}` | IRSA or EKS Pod Identity, allowed to invoke the models |
+| Claude on Bedrock | `auth: {type: aws_sigv4, service: bedrock-mantle, region: …}`, or `service: bedrock` on `bedrock-runtime` | IRSA or EKS Pod Identity, allowed to invoke the models ([below](#claude-on-bedrock)) |
 | Claude and Gemini on Vertex | `auth: {type: google}` | GKE Workload Identity with `roles/aiplatform.user` |
 | Azure OpenAI, Foundry | `auth: {type: azure_ad}` | AKS Workload Identity with *Cognitive Services OpenAI User* |
 
 In Helm, put the identity on `serviceAccount.annotations` (AKS also needs `podLabels: {azure.workload.identity/use:
 "true"}`). Third-party providers (Anthropic direct, OpenAI, the Gemini API, OpenRouter, xAI, DeepSeek, Moonshot, Z.ai,
 MiniMax, Mistral) always need a key.
+
+#### Claude on Bedrock
+
+Bedrock has two endpoints, and each serves models the other doesn't. The shipped config has a backend for each.
+
+| | `bedrock` (`bedrock-mantle`) | `bedrock-runtime` (`flavor: bedrock-runtime`) |
+|---|---|---|
+| Shipped routes | Opus, as the second choice | Opus, Sonnet (5.6), Haiku, Fable |
+| Opus 5.6, Sonnet 5.6 | No | Yes |
+| Model id | `anthropic.claude-opus-5-5` | `global.anthropic.claude-sonnet-5-6`, or `us.` to stay in the US |
+| Price | List price + 10% | `global.` list price; `us.` + 10% |
+| Token counting | Bedrock counts | The gateway estimates |
+| IAM actions | `bedrock-mantle:CreateInference`, `CountTokens`, `GetModel`, `ListModels` | `bedrock:InvokeModel`, `InvokeModelWithResponseStream`, on the inference profile and on the model in every region it runs in; `bedrock:ListInferenceProfiles` for `models discover` |
+
+- **Access.** AWS may not have opened the newest models to your account. The signs are a quota of 0 tokens a minute in
+  Service Quotas, and calls refused with "not available for this account". Ask AWS Sales for access and Support for the
+  default quota. Until then requests go to the next route, and the gateway tries that model on Bedrock less and less
+  often; `MERITORDER_BEDROCK=false` stops it trying.
+- **Agreements.** Each Claude model has an agreement to accept once per AWS account. AWS accepts it on the first call
+  only if the caller may use `aws-marketplace:Subscribe`, which the gateway doesn't need otherwise: accept it as an
+  administrator, from the model's page in the Bedrock console. The first calls can work without it, then stop.
+- **Fable 5.2 and Opus 5.6 keep your data for 30 days**, on every provider, unless Anthropic or AWS has confirmed you
+  for zero retention. On Bedrock you turn retention on first, from the model's card in the AWS console, and it applies to
+  the whole account in that region. Until then AWS refuses the model ("data retention mode 'default' is not available")
+  and requests go to the next route. Teams that need zero retention should stay on Opus 5.5.
+- **Not on `bedrock-runtime`:** images and documents given by URL, Claude's own web search, and the Files API.
 
 <details><summary>Bucket permissions for batches</summary>
 
@@ -611,7 +723,7 @@ env: {GOOGLE_CLOUD_PROJECT: my-project}
 | `metrics.serviceMonitor`, `.tokenKey`, `.grafanaDashboard.enabled` | `false`, `""`, `false` | Scrape the gateway and worker Services (with the Secret key holding `MERITORDER_METRICS_TOKEN`); a dashboard ConfigMap ([reporting](reporting.md)) |
 | `networkPolicy.enabled`, `.gatewayFrom`, `.metricsFrom` | `false`, `[]`, `[]` | [Ingress and TLS](#ingress-and-tls) |
 | `ingress.enabled`, `.host`, `.tls` | `false`, `meritorder.example.com`, `[]` | An Ingress for the gateway |
-| `reporting.clickhouse.url`, `.database`, `.user` | `""`, `meritorder`, `default` | External ClickHouse; password as `MERITORDER_CLICKHOUSE_PASSWORD` in the Secret |
+| `reporting.clickhouse.url`, `.database`, `.user`, `.cluster` | `""`, `meritorder`, `default`, `""` | External ClickHouse (`cluster`: your own replicated one); password as `MERITORDER_CLICKHOUSE_PASSWORD` in the Secret |
 
 ## The console demo
 
