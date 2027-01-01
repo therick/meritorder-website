@@ -1,5 +1,5 @@
 {
- "commit": "8c13a55c53eea23558ee9061961ff3c9f93292ee",
+ "commit": "85da0ea47f75482acdcec57480b6bf32c76ea029",
  "dirs": [
   ".github",
   ".github/ISSUE_TEMPLATE",
@@ -12,6 +12,9 @@
   "config",
   "deploy",
   "deploy/aws",
+  "deploy/aws/production",
+  "deploy/aws/production/platform",
+  "deploy/aws/production/platform/templates",
   "design",
   "design/mockups",
   "docs",
@@ -119,6 +122,7 @@
   "src/meritorder/formats",
   "src/meritorder/stored",
   "tests",
+  "tests/clickhouse-cluster",
   "tests/evals",
   "tests/fixtures",
   "tests/fixtures/bills",

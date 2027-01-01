@@ -38,15 +38,15 @@ const mechanisms = [
   {
     id: 'routing', title: 'Routing by expected total cost', tag: 'routing simulator',
     does: 'Gives each task a level from its wording (tools only say it is coding), reads each model\'s chance of finishing work at that level from published benchmarks, and sends the task to the model and route with the lowest expected total cost: the try, plus the chance it fails times a person\'s time and the next attempt.',
-    money: `Most tasks don't need the strongest model, and a cheap model that fails costs more than it saves. On the simulator's ${std.settings.tasks.toLocaleString('en-US')} standard tasks, the default spent ${fmt.usd(E.cost_per_finished, 2)} on models per finished task, against ${fmt.usd(SON.cost_per_finished, 2)} with Claude Sonnet 5.5 for everything and ${fmt.usd(OPU.cost_per_finished, 2)} with Claude Opus 5.5, and finished ${fmt.pct1(E.success_rate)} of tasks against ${fmt.pct1(SON.success_rate)} and ${fmt.pct1(OPU.success_rate)}.`,
+    money: `Most tasks don't need the strongest model, and a cheap model that fails costs more than it saves. On the simulator's ${std.settings.tasks.toLocaleString('en-US')} standard tasks, the default spent ${fmt.usd(E.cost_per_finished, 2)} on models per finished task, against ${fmt.usd(SON.cost_per_finished, 2)} with Claude Sonnet 5.6 for everything and ${fmt.usd(OPU.cost_per_finished, 2)} with Claude Opus 5.5, and finished ${fmt.pct1(E.success_rate)} of tasks against ${fmt.pct1(SON.success_rate)} and ${fmt.pct1(OPU.success_rate)}.`,
     not: `When most of your work is at the top level, where only the dearest models have a good chance. On coding-only work, cost per success and the default come out about even once failed attempts are counted (${fmt.usd(perFinished(dC, HUMAN), 2)} and ${fmt.usd(perFinished(dE, HUMAN), 2)} per finished task). The level rules are word lists, so a listed word can raise a task that isn't hard ("security" in "update the security page's footer"). And the chances come from benchmarks, not yet from your own outcomes.`,
     measured: 'Offline, by the routing simulator (below). Live, by the "routing" cause in the ledger: the baseline model\'s cost minus the served model\'s, at list prices, before the other causes, and by the outcome report.',
   },
   {
     id: 'caching', title: 'Prompt caching', tag: 'list-price arithmetic',
-    does: 'Adds Claude\'s cache markers when the client set none, sets OpenAI\'s prompt_cache_key, and never changes the early part of the prompt. On the four Claude backends it asks for a 1-hour cache from a session\'s second turn.',
+    does: 'Adds Claude\'s cache markers when the client set none, sets OpenAI\'s prompt_cache_key, and never changes the early part of the prompt. On the four Claude backends it asks for a 1-hour cache only where that is expected to be cheaper: long sessions in teams that pause.',
     money: `Cached tokens cost a tenth of the input price or less. On a 100,000-token conversation, the hour costs ${s(caching.hourPremiumPerTurn)} more per turn; after a 20-minute pause the next turn reads the prefix for ${s(caching.readAfterPause)} instead of writing it again for ${s(caching.writeAgain)}.`,
-    not: 'When the harness already caches well. Claude Code sets its own markers, and caching a client set up itself isn\'t counted as a Merit Order saving. An agent that never pauses pays the hour\'s premium for nothing (about 20% more per turn on Sonnet and Opus 5.5).',
+    not: 'When the harness already caches well. Claude Code sets its own markers, and caching a client set up itself isn\'t counted as a Merit Order saving. An agent that never pauses gains nothing from the hour, so it stays on the 5-minute cache.',
     measured: 'The "prompt caching" cause, only for caching the gateway added. Checked live: gateway-added Claude caching, turns 2 and later at a tenth of the price. Not yet checked against an Anthropic invoice.',
   },
   {
@@ -58,15 +58,22 @@ const mechanisms = [
   },
   {
     id: 'compression', title: 'Tool-output compression', tag: 'illustration · opt-in',
-    does: 'Deterministic rules strip terminal codes and trailing spaces, collapse repeated lines, and keep the first 60% and last 40% of tool output over 24,000 characters. An optional model (LLMLingua-2) drops the least useful words from prose, protecting paths, numbers, identifiers and error lines.',
-    money: `A 100,000-character test log becomes about 24,000 characters: roughly ${compression.tokens.toLocaleString('en-US')} fewer tokens. On Claude Sonnet 5.5 that is ${s(compression.arrive)} less on the turn it arrives and ${s(compression.later)} less on every later turn.`,
-    not: 'On short tool output (under 4,000 characters is left alone), and the model-based method removes nearly nothing from code, logs and JSON (5 to 13% of a web page or docs). Whether agents still succeed on compressed results hasn\'t been measured.',
-    measured: 'Two causes: "compression (rules)" and "compression (model)".',
+    does: 'Deterministic rules strip terminal codes and trailing spaces, collapse repeated lines, and cut tool output of 32,000 characters or more to its first 60% and last 40%, 24,000 in all. An optional model (LLMLingua-2) drops the least useful words from prose, protecting paths, numbers, identifiers and error lines.',
+    money: `A 100,000-character test log becomes about 24,000 characters: roughly ${compression.tokens.toLocaleString('en-US')} fewer tokens. On Claude Sonnet 5.6 that is ${s(compression.arrive)} less on the turn it arrives and ${s(compression.later)} less on every later turn.`,
+    not: 'On short tool output (under 4,000 characters is left alone), and the model-based method removes nearly nothing from code, logs and JSON (5 to 13% of a web page or docs). An agent that goes back for what was cut can cost more than the cut saved, so all of it is off by default.',
+    measured: 'Two causes: "compression (rules)" and "compression (model)". A team can hold out a share of sessions, and Reports → Compression compares what whole sessions cost.',
+  },
+  {
+    id: 'line-picking', title: 'Line picking', tag: 'small live test · opt-in',
+    does: 'When a command prints a lot, a cheap model such as Claude Haiku reads the task and the output and answers with the line numbers to keep. The agent gets those lines exactly as printed, with a note of what was left out and how to get it back. Source files, documents and diffs are left alone, and the same lines go out every turn, so the cache holds.',
+    money: 'An agent resends its whole conversation every turn, so a line cut once is saved again on every later turn. With Claude Haiku 5.5 picking for Claude Sonnet 5.6, sessions whose agent printed everything in full cost 31% to 43% less, Haiku\'s own cost included, and every task was done right. That is five short sessions on made-up tasks, not real work.',
+    not: 'When agents already shorten their own output: two more pairs of sessions showed no clear difference (17% more and 2% less). It is skipped when the model doing the work costs less than five times the picker, and on your own GPUs. Each new long output waits for the pick, a second or two, five at most by default.',
+    measured: 'In the "compression (model)" cause, with the picker\'s own cost taken off. Not yet measured on real traffic; the same held-out sessions will show it.',
   },
   {
     id: 'batch', title: 'Batch prices and GPU headroom', tag: 'illustration',
     does: 'Accepts OpenAI\'s Batch API and Anthropic\'s Message Batches, routes each request like a live one among providers with a batch API and running GPUs with room, then joins the results.',
-    money: `Batch APIs cost about half the live price (Moonshot 40% off, xAI 20%). 10,000 summaries of 5,000 tokens in and 500 out on Claude Sonnet 5.5: ${fmt.usd(batch.live, 0)} live, ${fmt.usd(batch.half, 0)} at the batch price.`,
+    money: `Batch APIs cost about half the live price (Moonshot 40% off, xAI 20%). 10,000 summaries of 5,000 tokens in and 500 out on Claude Sonnet 5.6: ${fmt.usd(batch.live, 0)} live, ${fmt.usd(batch.half, 0)} at the batch price.`,
     not: 'For interactive work, which can\'t wait up to a day. And you could get the batch discount from the provider directly; the ledger records it as its own cause for that reason.',
     measured: 'The "batch discount" cause. Batch APIs are tested against mocks of ten providers, not yet the real ones.',
   },
@@ -121,7 +128,7 @@ const mechanisms = [
     <div class="two" style="margin-top:48px">
       <div class="prose">
         <h3 style="margin-top:0">Savings by cause, so they add up</h3>
-        <p>Every ledger row has the actual cost, the cost on the team's baseline model (<code>baseline_model</code>, Claude Sonnet 5.5 in the shipped config) at API prices without the caching Merit Order added, and savings split into seven causes. The causes are computed in a fixed order, each against the result of the previous one, so there is no double counting. Non-streamed replies also carry <code>x-meritorder-cost-usd</code>, <code>x-meritorder-baseline-usd</code> and <code>x-meritorder-savings-usd</code>.</p>
+        <p>Every ledger row has the actual cost, the cost on the team's baseline model (<code>baseline_model</code>, Claude Sonnet 5.6 in the shipped config) at API prices without the caching Merit Order added, and savings split into seven causes. The causes are computed in a fixed order, each against the result of the previous one, so there is no double counting. Non-streamed replies also carry <code>x-meritorder-cost-usd</code>, <code>x-meritorder-baseline-usd</code> and <code>x-meritorder-savings-usd</code>.</p>
       </div>
       <div class="prose">
         <h3 style="margin-top:0">Checked against your bills</h3>
@@ -283,7 +290,7 @@ finished tasks  = the run's share finished × tasks a month</pre>
   const $ = (id: string) => document.getElementById(id)!;
   const money = (v: number) => '$' + Math.round(v).toLocaleString('en-US');
   const CARDS = ['always-opus', 'always-sonnet', 'auto-expected-cost'];
-  const SHORT: Record<string, string> = { 'always-opus': 'Claude Opus 5.5 for everything', 'always-sonnet': 'Claude Sonnet 5.5 for everything', 'auto-expected-cost': 'Merit Order, the default' };
+  const SHORT: Record<string, string> = { 'always-opus': 'Claude Opus 5.5 for everything', 'always-sonnet': 'Claude Sonnet 5.6 for everything', 'auto-expected-cost': 'Merit Order, the default' };
 
   function render() {
     const f = new FormData(form);

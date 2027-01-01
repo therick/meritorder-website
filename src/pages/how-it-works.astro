@@ -97,7 +97,7 @@ const steps = [
     <div class="two">
       <figure class="diagram">
         <svg viewBox="0 0 360 300" role="img" aria-labelledby="sess-t">
-          <title id="sess-t">Four later turns of a conversation already 100,000 tokens long, on Claude Sonnet 5.5. Each turn reads the cached prefix and writes about 2,000 new tokens. After a 20-minute pause a 1-hour cache is still there, so the turn costs {s(caching.readAfterPause)} to read; with a 5-minute cache the whole prefix is written again for {s(caching.writeAgain)}.</title>
+          <title id="sess-t">Four later turns of a conversation already 100,000 tokens long, on Claude Sonnet 5.6. Each turn reads the cached prefix and writes about 2,000 new tokens. After a 20-minute pause a 1-hour cache is still there, so the turn costs {s(caching.readAfterPause)} to read; with a 5-minute cache the whole prefix is written again for {s(caching.writeAgain)}.</title>
           <text class="dg-m" x="6" y="14">turn</text>
           <text class="dg-m" x="354" y="14" text-anchor="end">prefix cost</text>
           {[21, 22, 23].map((t, i) => (
@@ -118,15 +118,17 @@ const steps = [
           <text class="dg-wt" x="354" y="258" text-anchor="end">{s(caching.writeAgain)}</text>
           <text class="dg-s" x="40" y="280">5-minute cache: gone, write it all again</text>
         </svg>
-        <figcaption>Turns 21 to 24 of a long session. Grey: read from cache. Indigo: the new tokens of each turn. List-price arithmetic on Claude Sonnet 5.5.</figcaption>
+        <figcaption>Turns 21 to 24 of a long session. Grey: read from cache. Indigo: the new tokens of each turn. List-price arithmetic on Claude Sonnet 5.6.</figcaption>
       </figure>
       <div class="prose">
         <h3 style="margin-top:0">Sessions stay where their cache is</h3>
         <p>Moving a session means paying again for the whole context. An 80,000-token Claude Opus 5.5 session would cost {s(sticky.rebuild)} to rebuild on a cold backend, against {s(sticky.perTurn)} for a turn where it is. So a session moves only if the move saves at least 10% plus $0.01 over the rest of the session, and within a task it keeps its model outright.</p>
         <h3>Longer caches where pauses pay for them</h3>
-        <p>On the four Claude backends, the gateway asks for a 5-minute cache on a session's first turn and an hour from its second. The hour costs {s(caching.hourPremiumPerTurn)} more per turn on a 100,000-token conversation. A person stepping away for 20 minutes then saves a full rewrite. The router counts each team's real share of such pauses when it compares routes. Claude Code sets its own markers, and those go as they are.</p>
+        <p>On the four Claude backends, the gateway asks for a 5-minute cache, and for an hour only where that is expected to be cheaper: long sessions in teams that pause. The hour costs {s(caching.hourPremiumPerTurn)} more per turn on a 100,000-token conversation. A person stepping away for 20 minutes then saves a full rewrite. The router counts each team's real share of such pauses when it compares routes. Claude Code sets its own markers, and those go as they are.</p>
         <h3>Compression that keeps the cache valid</h3>
-        <p>Turned on per team, the rules strip terminal codes, collapse repeated lines and keep the head and tail of tool output over 24,000 characters. They are deterministic, and the model-based method stores its cut once, so every later turn sends the same bytes and the cache still hits.</p>
+        <p>Turned on per team, the rules strip terminal codes, collapse repeated lines and cut tool output of 32,000 characters or more to its head and tail. They are deterministic, and the methods that use a model store each cut once, so every later turn sends the same bytes and the cache still hits.</p>
+        <h3>A cheap model picks the lines that matter</h3>
+        <p>Rules can't know which lines of a log matter to the task. With line picking on, a cheap model such as Claude Haiku reads the task and a command's long output, and answers only with line numbers. The agent gets those lines exactly as printed, and can ask for the rest. Nothing is reworded, and source files and diffs are never cut. <a href="/docs/guides/caching-and-sessions/#line-picking">How line picking works</a>.</p>
         <h3>When a conversation outgrows its model</h3>
         <p>Length never raises the level. It only rules out models whose window can't hold the conversation plus the reply. A session that outgrows its model moves to one with room at the same level, paying one rebuild. Subagents keep their own routing state, so they don't knock the main conversation off its cache.</p>
         <h3>When a session reads something untrusted</h3>

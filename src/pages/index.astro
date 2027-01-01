@@ -10,7 +10,7 @@ const s = fmt.sig;
 const HERO = ['auto-expected-cost', 'auto-threshold', 'always-sonnet', 'always-opus'];
 const heroMax = Math.max(...HERO.map((k) => ov(std, k).cost_per_finished));
 const hw = (v: number) => `${Math.max(1.5, (v / heroMax) * 100).toFixed(1)}%`;
-const SHORT: Record<string, string> = { 'auto-expected-cost': 'auto, expected total cost', 'auto-threshold': 'auto, threshold', 'always-sonnet': 'Claude Sonnet 5.5, always', 'always-opus': 'Claude Opus 5.5, always' };
+const SHORT: Record<string, string> = { 'auto-expected-cost': 'auto, expected total cost', 'auto-threshold': 'auto, threshold', 'always-sonnet': 'Claude Sonnet 5.6, always', 'always-opus': 'Claude Opus 5.5, always' };
 const E = ov(std, 'auto-expected-cost'), SON = ov(std, 'always-sonnet'), OPU = ov(std, 'always-opus'), THR = ov(std, 'auto-threshold');
 const less = (a: number, b: number) => (a <= b ? `${Math.round((1 - a / b) * 100)}% less` : `${Math.round((a / b - 1) * 100)}% more`);
 
@@ -103,17 +103,17 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
   <div class="wrap">
     <div class="sec-head">
       <div class="titles"><p class="eyebrow">How it saves money</p><h2 id="saves-h">Six mechanisms, each with a worked example.</h2></div>
-      <p class="lead">Routing's numbers come from the routing simulator; the others are list-price arithmetic or illustrations on the prices of {pricesDate}, and each says which. <a href="/savings/">Every mechanism in detail</a>.</p>
+      <p class="lead">Routing's numbers come from the routing simulator; line picking's from a small live test; the others are list-price arithmetic or illustrations on the prices of {pricesDate}. Each says which. <a href="/savings/">Every mechanism in detail</a>.</p>
     </div>
     <div class="ledger">
       <div class="lrow">
         <div><h3>Routing by expected total cost</h3><span class="tag">routing simulator</span></div>
         <div><p>Every model has a chance of finishing each level of work, from published benchmarks. <code>auto</code> picks the model with the lowest expected cost to finish the task: the try, plus the chance it fails times a person's time and the next attempt. Priced for the rest of the session, including rebuilding the prompt cache elsewhere.</p><p class="scen">{std.settings.tasks.toLocaleString('en-US')} simulated tasks · {fmt.pct1(E.success_rate)} against {fmt.pct1(SON.success_rate)} finished</p></div>
-        <div class="fig"><div class="row"><span>{fmt.usd(SON.cost_per_finished, 2)}</span><i class="b" style="width:100%"></i></div><div class="row after"><span>{fmt.usd(E.cost_per_finished, 2)}</span><i class="b" style={`width:${(E.cost_per_finished / SON.cost_per_finished * 100).toFixed(1)}%`}></i></div><p class="cap">Sonnet 5.5 for everything → auto, per finished task</p></div>
+        <div class="fig"><div class="row"><span>{fmt.usd(SON.cost_per_finished, 2)}</span><i class="b" style="width:100%"></i></div><div class="row after"><span>{fmt.usd(E.cost_per_finished, 2)}</span><i class="b" style={`width:${(E.cost_per_finished / SON.cost_per_finished * 100).toFixed(1)}%`}></i></div><p class="cap">Sonnet 5.6 for everything → auto, per finished task</p></div>
       </div>
       <div class="lrow">
         <div><h3>Prompt caching</h3><span class="tag">list-price arithmetic</span></div>
-        <div><p>The gateway adds Claude's cache markers, sets OpenAI's <code>prompt_cache_key</code>, and never changes the early part of the prompt. On Claude it asks for a 1-hour cache from a session's second turn, for {s(caching.hourPremiumPerTurn)} more per turn.</p><p class="scen">100,000-token conversation · person steps away 20 minutes</p></div>
+        <div><p>The gateway adds Claude's cache markers, sets OpenAI's <code>prompt_cache_key</code>, and never changes the early part of the prompt. On Claude it asks for a 1-hour cache, {s(caching.hourPremiumPerTurn)} more per turn, where a team's pauses make that cheaper.</p><p class="scen">100,000-token conversation · person steps away 20 minutes</p></div>
         <div class="fig"><div class="row"><span>{s(caching.writeAgain)}</span><i class="b" style="width:100%"></i></div><div class="row after"><span>{s(caching.readAfterPause)}</span><i class="b" style={`width:${Math.max(1.5, caching.readAfterPause / caching.writeAgain * 100)}%`}></i></div><p class="cap">write again → read from cache</p></div>
       </div>
       <div class="lrow">
@@ -123,12 +123,17 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
       </div>
       <div class="lrow">
         <div><h3>Tool-output compression</h3><span class="tag">illustration · opt-in</span></div>
-        <div><p>Deterministic rules strip terminal codes, collapse repeated lines, and keep the head and tail of anything over 24,000 characters. Same bytes every turn, so the cache stays valid. About {s(compression.arrive)} less on Sonnet 5.5 the turn it arrives.</p><p class="scen">A 100,000-character test log</p></div>
+        <div><p>Deterministic rules strip terminal codes, collapse repeated lines, and cut anything of 32,000 characters or more to its head and tail. Same bytes every turn, so the cache stays valid. About {s(compression.arrive)} less on Sonnet 5.6 the turn it arrives.</p><p class="scen">A 100,000-character test log</p></div>
         <div class="fig"><div class="row"><span>100k ch</span><i class="b" style="width:100%"></i></div><div class="row after"><span>24k ch</span><i class="b" style="width:24%"></i></div><p class="cap">roughly 25,000 fewer tokens</p></div>
       </div>
       <div class="lrow">
+        <div><h3>Line picking</h3><span class="tag">small live test · opt-in</span></div>
+        <div><p>A cheap model reads a command's long output and picks the lines that matter to the task. The agent gets them exactly as printed, and can ask for the rest. It pays where agents print everything; where they shorten their own output, the test showed no clear difference.</p><p class="scen">Claude Haiku 5.5 picking for Claude Sonnet 5.6 · one made-up session, three tasks, all done right both ways</p></div>
+        <div class="fig"><div class="row"><span>$0.292</span><i class="b" style="width:100%"></i></div><div class="row after"><span>$0.203</span><i class="b" style="width:69.5%"></i></div><p class="cap">whole output → picked lines, Haiku's cost included</p></div>
+      </div>
+      <div class="lrow">
         <div><h3>Batch prices</h3><span class="tag">illustration</span></div>
-        <div><p>OpenAI's Batch API and Anthropic's Message Batches are routed like live requests, among providers with a batch API and running GPUs with room. Ten providers' batch APIs are supported.</p><p class="scen">10,000 summaries · 5,000 tokens in, 500 out · Sonnet 5.5</p></div>
+        <div><p>OpenAI's Batch API and Anthropic's Message Batches are routed like live requests, among providers with a batch API and running GPUs with room. Ten providers' batch APIs are supported.</p><p class="scen">10,000 summaries · 5,000 tokens in, 500 out · Sonnet 5.6</p></div>
         <div class="fig"><div class="row"><span>{fmt.usd(batch.live, 0)}</span><i class="b" style="width:100%"></i></div><div class="row after"><span>{fmt.usd(batch.half, 0)}</span><i class="b" style="width:50%"></i></div><p class="cap">live → batch price</p></div>
       </div>
       <div class="lrow">
@@ -224,7 +229,7 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
       <div class="prose">
         <h3 style="margin-top:0">What the numbers say</h3>
         <p><strong>Against Claude Opus 5.5 for everything:</strong> {fmt.usd0(devMonth('auto-expected-cost'))} against {fmt.usd0(devMonth('always-opus'))} of model spend, {less(dE.cost, dO.cost)}, with {fmt.pct1(dE.success_rate)} of tasks finished against {fmt.pct1(dO.success_rate)}.</p>
-        <p><strong>Against Claude Sonnet 5.5 for everything</strong> (or a fixed-model proxy set to it, which sends the same tokens): {fmt.usd0(devMonth('auto-expected-cost'))} against {fmt.usd0(devMonth('always-sonnet'))}, {less(dE.cost, dS.cost)}, at {fmt.pct1(dE.success_rate)} against {fmt.pct1(dS.success_rate)}. In total, counting failed attempts: {fmt.usd0(devMonth('auto-expected-cost', HUMAN))} against {fmt.usd0(devMonth('always-sonnet', HUMAN))}.</p>
+        <p><strong>Against Claude Sonnet 5.6 for everything</strong> (or a fixed-model proxy set to it, which sends the same tokens): {fmt.usd0(devMonth('auto-expected-cost'))} against {fmt.usd0(devMonth('always-sonnet'))}, {less(dE.cost, dS.cost)}, at {fmt.pct1(dE.success_rate)} against {fmt.pct1(dS.success_rate)}. In total, counting failed attempts: {fmt.usd0(devMonth('auto-expected-cost', HUMAN))} against {fmt.usd0(devMonth('always-sonnet', HUMAN))}.</p>
         <p><strong>Where it doesn't win.</strong> On coding-only work, cost per success spends less on models ({fmt.usd0(devMonth('auto-cost-per-success'))}) and comes out about even once failed attempts are counted: {fmt.usd(perFinished(dC, HUMAN), 2)} against {fmt.usd(perFinished(dE, HUMAN), 2)} per finished task. The opt-in escalation inside a task finished slightly more ({fmt.pct1(dK.success_rate)}) but cost more ({fmt.usd0(devMonth('auto-expected-cost-cascade'))}). The oracle, which knows in advance which cheapest model would succeed, needs {fmt.usd0(devMonth('oracle'))}: no router gets there, and the gap is how much better routing could still do.</p>
         <p><strong>A hosted auto-router</strong> isn't simulated: its decision model isn't public, so we can't say what it would pick, and its platform fee would come on top.</p>
       </div>

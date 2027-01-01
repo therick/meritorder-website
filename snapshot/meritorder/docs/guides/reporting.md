@@ -45,7 +45,7 @@ up exactly to baseline − actual with no double counting:
 | 3 | **Self-hosting** | Served model's API cost − what the GPUs cost: per request its share of GPU time; for the organization the GPU time accrued, idle included ([below](#gpu-time-in-spend)). Can be negative. For batch work on a GPU, its batch price − the share |
 | 4 | **Batch discount** | Served model's API cost − the same tokens at its batch price, for requests through a provider's batch API. Kept apart because a client could get it directly |
 | 5 | **Compression (rules)** | What the tokens the rules removed from tool results would have cost on the served model: new tokens at input price, older history at cache-read price, including any long-prompt tier avoided |
-| 6 | **Compression (model)** | The same for what model-based compression removed from what the rules left. Requests are tagged `compression: rules` or `model` |
+| 6 | **Compression (model)** | The same for what model-based compression removed from what the rules left. Or for the lines line picking left out, less what picking them cost (a pick's own row is negative). Requests are tagged `compression: rules`, `lines` or `model`. Whether whole sessions end up cheaper is [measured apart](caching-and-sessions.md#does-it-help) |
 | 7 | **Response cache** | What the request cost the first time, for each one answered from the response cache (not for evals or judged labels) |
 
 A GPU request's batch price is what a provider's batch API would have charged: its fallback route's, else the model's
@@ -201,7 +201,8 @@ detail (`/v1/reports/requests` and `/v1/console/feed` answer 403); an admin ever
 
 ## Other ways to get reports
 
-- **CLI:** `meritorder usage`; `meritorder usage --bills` (finance, admins); `meritorder router report` (admins, leads).
+- **CLI:** `meritorder usage`; `meritorder usage --bills` (finance, admins); `meritorder usage --compression` and
+  `meritorder router report` (admins, leads).
 - **Weekly digests** per team, to a webhook (Slack, Teams, anything that takes JSON).
 - **Alerts** to the same webhook and the console: budget thresholds (team, person, org, GPU), **spend spikes** (a
   person at 5× normal, usually an agent in a loop), GPU state changes and admin actions, provider outages and
@@ -346,10 +347,11 @@ Read it on **Reports → Bills** (finance and admins), `GET /v1/reports/bills?st
 | `meritorder_baseline_usd_total`, `meritorder_savings_usd_total` | counter | model, backend; cause |
 | `meritorder_request_duration_seconds`, `meritorder_time_to_first_token_seconds` | histogram | model, backend |
 | `meritorder_inflight_requests`, `meritorder_backend_available` | gauge | backend |
-| `meritorder_compressor_duration_seconds` | histogram | none |
+| `meritorder_compressor_duration_seconds`, `meritorder_line_pick_seconds` | histogram | none |
 | `meritorder_gpu_replicas`, `meritorder_gpu_usd_per_hour`, `meritorder_gpu_utilization`, `meritorder_gpu_waiting_requests` | gauge | backend |
 | `meritorder_token_ratio`, `meritorder_token_calibration_samples_total` | gauge, counter | model |
-| `meritorder_learned_router_total`, `meritorder_judged_labels_total`, `meritorder_compression_model_results_total`, `meritorder_stored_responses_total` | counter | outcome, result or event |
+| `meritorder_session_pause_share` ([pauses](routing.md#the-cost-function)) | gauge | team |
+| `meritorder_learned_router_total`, `meritorder_judged_labels_total`, `meritorder_compression_model_results_total`, `meritorder_line_picks_total`, `meritorder_stored_responses_total` | counter | outcome, result or event |
 | `meritorder_gpu_cache_turns_total`, `meritorder_gpu_replica_unreachable_total` | counter | backend (expected, result) |
 
 Counters are per process: sum across pods. GPU gauges come from the controller's shared state: use `max`. Security
@@ -394,8 +396,8 @@ values up to 200 characters, no commas); more are dropped.
 
 The last two need `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`, which `meritorder setup claude-code` sets.
 
-**The gateway's own tags**, which clients and keys can't set: `usage` (`estimated`), `compression` (`rules`, `model`),
-`compaction` (`responses`), `judged_label` (`replay`, `judge`; never counted as savings), `explore` and `explore_from`
+**The gateway's own tags**, which clients and keys can't set: `usage` (`estimated`), `compression` (`rules`, `lines`, `model`),
+`compression_arm` and `compression_holdout` ([the comparison](caching-and-sessions.md#does-it-help)), `compaction` (`responses`), `judged_label` (`replay`, `judge`, `line_picking`; never counted as savings), `explore` and `explore_from`
 (exploration), `escalation` and `escalated_from` (escalation), plus the [work types](#work-types) and
 [Security](security.md) tags.
 
@@ -426,6 +428,7 @@ reporting:
   clickhouse:
     url: ${MERITORDER_CLICKHOUSE_URL:-}        # ClickHouse's HTTP interface; empty: off (the shipped config reads this)
     database: meritorder                       # created if missing
+    # cluster: prod                            # your own replicated cluster (below); unset: one server, or ClickHouse Cloud
     user: default
     auth: {value_env: MERITORDER_CLICKHOUSE_PASSWORD, value_file: /run/secrets/meritorder/MERITORDER_CLICKHOUSE_PASSWORD}
     reads: large                               # large, all, or none (copy only)
@@ -458,6 +461,55 @@ after a ClickHouse error. `reads: all` sends every eligible report there; `none`
 | Ledger export, GPU what-if and break-even, bills' ledger side | Ranges over 7 days |
 | Work (`/v1/reports/work`) | Any range |
 | Requests view, budgets and caps, the controller's demand, the learned router | Never |
+
+#### A replicated cluster
+
+For a ClickHouse cluster of your own, set `reporting.clickhouse.cluster` (or `MERITORDER_CLICKHOUSE_CLUSTER`, or Helm's
+`reporting.clickhouse.cluster`) to its name in `system.clusters`. Unset, the tables are plain `MergeTree` on the server
+the URL names. **Leave it unset on ClickHouse Cloud**, which replicates by itself.
+
+The tables are then created `ON CLUSTER` as `ReplicatedMergeTree` and `ReplicatedSummingMergeTree`, at
+`/clickhouse/tables/{shard}/<database>/<table>` in Keeper
+([decision 115](../decisions/115-clickhouse-replicated-cluster.md)). It needs:
+
+- **One shard**, with any number of replicas. More are refused: reports read one server, which must hold every row.
+- **Keeper**, and the `{shard}` and `{replica}` macros on every server: the same shard, a different replica.
+- **Every server up** the first time, when the tables are created.
+- **A `<secret>` on the cluster** (or users in its definition), so that one server may ask the others about their tables,
+  and the same user on every server. For a database `meritorder` it needs:
+  ```sql
+  GRANT CREATE DATABASE, CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, ALTER, INSERT, SELECT ON meritorder.* TO mo;
+  GRANT SELECT ON system.* TO mo;
+  GRANT CLUSTER, REMOTE ON *.* TO mo;
+  ```
+- **A database of the usual kind.** One with the `Replicated` engine is refused: it copies schema changes itself.
+
+The URL can be a load balancer over the replicas. A write waits for a majority of them. A query on a replica that lags
+fails rather than answering wrong, and that report reads Postgres: one that doesn't have all of those writes yet would
+answer short, and one with a delete still to apply would count a repaired hour twice. As on one server, an hour being
+repaired is missing between its delete and its insert, usually for under a second.
+
+| Servers up | The copy |
+|---|---|
+| Most of them (2 of 3) | Goes on. A replica that comes back catches up by itself |
+| Half or fewer (1 of 2) | Waits; Postgres answers the reports, and nothing is lost. Use 3 replicas to ride out one |
+| One is gone for good | Run `SYSTEM DROP REPLICA '<name>' FROM DATABASE <database>` on another, so it no longer counts towards the majority, and take it out of the cluster's definition |
+| One is added | It gets the tables and rows when the worker next starts |
+
+**Moving an existing copy.** Setting `cluster` on a database with plain tables is refused, and they're left as they are.
+Nothing is converted or dropped. Copy into a new database instead:
+
+1. Set `cluster`, and `database` to a new name such as `meritorder_r`. Reports read Postgres from here.
+2. Run `meritorder clickhouse backfill`.
+3. If you dropped old partitions from Postgres, only the old ClickHouse tables hold those rows. Copy them for the time
+   before Postgres's first row. `FORMAT Native` matches columns by name, and the rollup fills itself:
+   ```bash
+   clickhouse-client -q "SELECT * FROM meritorder.requests WHERE ts < '2026-01-01' FORMAT Native" |
+     clickhouse-client -q "INSERT INTO meritorder_r.requests FORMAT Native"
+   ```
+4. Drop the old database yourself once `clickhouse status` and the reports look right.
+
+Going back to one server works the same way: unset `cluster`, with a new database.
 
 Every query has a Postgres twin returning the same numbers (to below the 6 decimals reports show); CI runs every
 report against both. Tables: `requests` (MergeTree, monthly partitions, ordered by day, team, user, model, backend,

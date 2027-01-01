@@ -34,6 +34,7 @@ tested in CI.
 | Helm | Rendered with a chart-made Secret and with External Secrets, validated with kubeconform | CI |
 | Compression | LLMLingua-2 on a laptop's CPU and GPU: rates, latency, identifiers intact, cache stable across turns and gateways | By hand |
 | ClickHouse | Same numbers as Postgres for every report; 20M rows in both stores, 60M in ClickHouse | CI and by hand |
+| ClickHouse, replicated | Three replicas in Docker: one down and back, one lagging, one added later, a repair, a schema change | By hand, 28 Dec |
 | Console | Every page and role, keys, budgets, config, sign-in with a password or a key, invite links | Playwright, CI |
 | Grafana | Dashboard queries against real Prometheus and Grafana | By hand |
 | Load | ~1,100 requests/s per process, 7,100 with 8 (mock backends, in memory) | By hand, 14 Nov |
@@ -46,11 +47,12 @@ simulator (CI runs 1,000 tasks and fails if a task class spends more than 10% ab
 
 ## Still needs a live account or cluster
 
-These are what 0.2.0 waits for ([ROADMAP](../../ROADMAP.md#020-the-live-checks)).
+These are what 0.2.0 waits for ([ROADMAP](../../ROADMAP.md#020-the-live-checks)). [Live checks](live-checks.md) says
+how to run each one.
 
 | Area | Not yet checked |
 |---|---|
-| Providers | Smoke test on Bedrock (the account's Claude quota is 0), Claude on Vertex, the Gemini API, xAI, DeepSeek, Moonshot, Z.ai, MiniMax |
+| Providers | Claude Fable 5.2 on Bedrock (needs data retention turned on in the account), Claude on Vertex, the Gemini API, xAI, DeepSeek, Moonshot, Z.ai, MiniMax |
 | Gemini | With a key and on Vertex: `thinkingLevel`, thought signatures, mid-stream errors |
 | Bills | Anthropic caching savings against an invoice; each provider's real cost data in Reports → Bills; a broken-off stream's estimate against the bill |
 | Batches | Each provider's real batch API (file shapes, Bedrock's S3 layout, Azure's v1 fields); vLLM preempting batch work |
@@ -63,8 +65,8 @@ These are what 0.2.0 waits for ([ROADMAP](../../ROADMAP.md#020-the-live-checks))
 | Kubernetes | The sweep on a real cluster; llm-d's Gateway and endpoint picker; device plugin and autoscaler; NetworkPolicies; EKS, GKE and AKS sign-in; Helm with External Secrets, Reloader and workload identity |
 | Media | Azure Document Intelligence, Cohere, Voyage and Jina |
 | Routing on real traffic | Token calibration; cost-per-success chances; what a failure puts at stake; outcome signals and coding signals; exploration; judged labels against people; measured eval scores |
-| Compression | Whether agents still succeed on compressed results; latency on an NVIDIA GPU and an x86 CPU |
-| Scale | Load against Redis and Postgres over a real network; ClickHouse at hundreds of millions of rows, Cloud and replicated clusters |
+| Compression | Whether agents still succeed on compressed results in real work (they did in a [scripted test](../decisions/121-only-cut-what-saves-a-quarter.md)); line picking beyond a few [live sessions](../decisions/122-a-cheap-model-picks-the-lines.md) on made-up tasks; the compressor's latency on an NVIDIA GPU and an x86 CPU |
+| Scale | Load against Redis and Postgres over a real network; ClickHouse at hundreds of millions of rows, Cloud, and a replicated cluster across machines |
 
 ## Known limits in the design
 

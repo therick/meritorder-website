@@ -5,7 +5,7 @@
 /** Strategies in the order the site shows them, with plain names. */
 export const NAMES = {
   'always-opus': 'Claude Opus 5.5 for everything',
-  'always-sonnet': 'Claude Sonnet 5.5 for everything',
+  'always-sonnet': 'Claude Sonnet 5.6 for everything',
   'always-cheapest': 'The cheapest model for everything',
   'auto-threshold': 'auto, threshold (the default until decision 62)',
   'auto-cost-per-success': 'auto, cost per success',

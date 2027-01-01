@@ -126,9 +126,9 @@ Example: Claude Haiku 5.5 scores 3.0 for coding, so at level 3 its chance is the
 | Model | Coding score | Level 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|---|
 | Claude Fable 5.2 | 5.0 | 97% | 93% | 88% | 81% | 70% |
+| Claude Sonnet 5.6 | 4.6 | 96% | 92% | 86% | 77% | 65% |
 | Gemini 4 Carbon | 4.4 | 96% | 91% | 84% | 75% | 62% |
 | GPT-6.1 Terra | 4.2 | 95% | 90% | 82% | 72% | 59% |
-| Claude Sonnet 5.5 | 3.9 | 94% | 88% | 79% | 69% | 55% |
 | Claude Haiku 5.5 | 3.0 | 91% | 81% | 70% | 57% | 42% |
 | DeepSeek V4.1 Flash | 2.4 | 88% | 75% | 62% | 48% | 34% |
 | GPT-6 Luna | 2.3 | 87% | 74% | 60% | 46% | 32% |
@@ -140,7 +140,7 @@ substitution), no chances for the task type, or nothing in reach that can run al
 
 | Request (12 November 2026 prices) | Threshold | Cost per success |
 |---|---|---|
-| coding:3, 30,000 tokens | Claude Haiku 5.5: $0.0060 a try, 70%, $0.0086 per success | DeepSeek V4.1 Flash: $0.0018, 62%, $0.0051 |
+| coding:3, 30,000 tokens | Claude Haiku 5.5: $0.0064 a try, 70%, $0.0091 per success | DeepSeek V4.1 Flash: $0.0018, 62%, $0.0053 |
 | coding:4, 40,000 tokens | GPT-6.1 Terra: $0.064, 72%, $0.089 | the same |
 | coding:5, 90,000 tokens | Claude Fable 5.2: $1.07, 70%, $1.53 | Gemini 4 Carbon: $0.26, 62%, $0.85 |
 | general:2, 2,000 tokens | Claude Haiku 5.5: $0.0016, 78%, $0.0021 | DeepSeek V4.1 Flash: $0.0009, 67%, $0.0015 |
