@@ -291,7 +291,8 @@ async function convert(file, { title, sidebarLabel, body: givenBody } = {}) {
   }).join('');
 
   const fm = ['---', `title: ${yamlString(pageTitle)}`];
-  const description = firstParagraph(md);
+  // The changelog's first plain paragraph belongs to an old release.
+  const description = file === 'CHANGELOG.md' ? 'What changed in each release of Merit Order.' : firstParagraph(md);
   if (description) fm.push(`description: ${yamlString(description)}`);
   if (sidebarLabel) fm.push(`sidebar:\n  label: ${yamlString(sidebarLabel)}`);
   fm.push(`editUrl: ${yamlString(BLOB + file)}`);
@@ -459,6 +460,9 @@ fs.writeFileSync(path.join(ROOT, 'public/data/pricing.json'), JSON.stringify({
   max_request_usd: Number(String(cfg.safeguards?.max_request_usd ?? '').match(/(\d+(?:\.\d+)?)\}?$/)?.[1] ?? 25),
   models: exported,
 }, null, 1));
-fs.writeFileSync(path.join(GENERATED, 'source.json'), JSON.stringify({ commit, prices_updated: prices.updated }));
+// The version every page states is the changelog's newest release, so no page can name an older one.
+const version = read('CHANGELOG.md').match(/^## (\d+\.\d+\.\d+) \(/m)?.[1];
+if (!version) throw new Error('CHANGELOG.md names no release ("## 1.2.3 (date)")');
+fs.writeFileSync(path.join(GENERATED, 'source.json'), JSON.stringify({ commit, version, prices_updated: prices.updated }));
 
 console.log(`sync-docs: ${Object.keys(ROUTES).length + 1} pages, ${diagramCount} diagrams, ${exported.length} priced models, from ${REPO}${commit ? ` @ ${commit}` : ''}`);
