@@ -308,6 +308,21 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
   </div>
 </section>
 
+<section class="sec" id="company" aria-labelledby="company-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="titles"><p class="eyebrow">For a company</p><h2 id="company-h">One set of rules, and a way to stop things.</h2></div>
+      <p class="lead">Ready for a pilot, not proven in production: nobody has run it company-wide yet, and it has had no outside security review. <a href="/docs/guides/enterprise-rollout/">The rollout guide</a> has eight steps, with what must work before each next one.</p>
+    </div>
+    <div class="cols four">
+      <div class="col"><h3>Sign-in, not keys</h3><p>People sign in with Entra, Google or another OIDC provider, and SCIM adds and removes them. On laptops, a helper IT can push gets a one-hour token, so nobody pastes a key. <a href="/docs/guides/access-and-budgets/#signing-in-with-entra">Sign-in</a>.</p></div>
+      <div class="col"><h3>Kill switches</h3><p>Stop a person, a team, a model, a provider, a tool server or everything, from the console or a terminal. Every gateway follows within about two seconds. <a href="/docs/guides/security/#kill-switches">How they work</a>.</p></div>
+      <div class="col"><h3>An audit trail</h3><p>Every sign-in, every change and every refused attempt: who, when, from where and what. It can go to your own log system as JSON. <a href="/docs/guides/security/#audit-trail">What it records</a>.</p></div>
+      <div class="col"><h3>Rules for every team</h3><p>Defaults each team can change, and rules none can. Your negotiated discounts count, and each request carries the cost center your directory gives. <a href="/docs/guides/access-and-budgets/#settings-for-every-team">Settings</a>.</p></div>
+    </div>
+  </div>
+</section>
+
 <section class="sec" id="start" aria-labelledby="qs-h">
   <div class="wrap">
     <PreProd />

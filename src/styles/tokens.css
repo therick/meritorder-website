@@ -14,7 +14,7 @@
   --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --maxw: 1120px; --r: 10px;
-  /* Mermaid diagrams (rendered at build time, coloured from these). */
+  /* Mermaid diagrams (rendered at build time, colored from these). */
   --mm-node: var(--surface); --mm-node-line: var(--line-2); --mm-text: var(--fg); --mm-edge: var(--muted);
   --mm-alt: var(--accent-soft); --mm-alt-2: var(--bg-2); --mm-bg: var(--bg-2); --mm-cluster: var(--bg-2);
   --mm-cluster-line: var(--line-2); --mm-label-bg: var(--bg-2); --mm-note: var(--warn-soft);
@@ -41,7 +41,7 @@
   color-scheme: dark;
 }
 
-/* Mermaid figures: one inline SVG per diagram, coloured by the variables above. */
+/* Mermaid figures: one inline SVG per diagram, colored by the variables above. */
 .mermaid-figure { margin: 12px 0 32px; }
 .mermaid-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--bg-2); }
 .mermaid-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

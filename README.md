@@ -24,7 +24,7 @@ checkout of the main repo; CI does the same before building on main whenever it 
   git URL, with `MERITORDER_REF` for a branch or tag) into pages, in the reading order of `docs/README.md`. Links
   between those files are rewritten to site routes; links to anything else go to GitHub (`therick/meritorder`). An
   anchor that names no heading, where exactly one heading starts with it, is relinked with a warning: fix the source.
-  Mermaid diagrams are rendered once, at build time, to inline SVG (Playwright's Chromium), coloured with CSS variables.
+  Mermaid diagrams are rendered once, at build time, to inline SVG (Playwright's Chromium), colored with CSS variables.
   `config/` is exported to `public/data/pricing.json`.
 - `scripts/csp.mjs` runs after the build and gives each page a meta Content-Security-Policy with the hashes of its inline
   scripts (see `deploy/aws/README.md`).

@@ -154,7 +154,7 @@ function splitFences(md) {
 }
 
 // ---------------------------------------------------------------- mermaid, rendered once at build time
-// Unique placeholder colours go in; CSS variables come out, so one inline SVG follows the site's light and dark themes.
+// Unique placeholder colors go in; CSS variables come out, so one inline SVG follows the site's light and dark themes.
 const PLACEHOLDERS = {
   '#a00001': 'var(--mm-node)', '#a00002': 'var(--mm-node-line)', '#a00003': 'var(--mm-text)', '#a00004': 'var(--mm-edge)',
   '#a00005': 'var(--mm-alt)', '#a00006': 'var(--mm-alt-2)', '#a00007': 'var(--mm-bg)', '#a00008': 'var(--mm-cluster)',
@@ -173,7 +173,7 @@ const THEME_VARIABLES = {
 function themeSvg(svg) {
   let out = svg;
   for (const [hex, v] of Object.entries(PLACEHOLDERS)) out = out.replaceAll(hex, v).replaceAll(hex.toUpperCase(), v);
-  // Colours mermaid derives from the placeholders (edge label backgrounds, state markers).
+  // Colors mermaid derives from the placeholders (edge label backgrounds, state markers).
   out = out.replace(/rgba\(160, 0, 10, 0\.5\)/g, 'var(--mm-label-bg)')
     .replace(/rgb\(160, 0, 2\)/g, 'var(--mm-node-line)')
     .replace(/hsl\(358\.125, 100%, [\d.]+%\)/g, 'var(--mm-node-line)')
@@ -231,8 +231,8 @@ function figureFor(source, out, title) {
 }
 
 // ---------------------------------------------------------------- hand-made SVGs, inlined so they follow the theme
-// A diagram drawn with docs/img/_kit.svg's classes (.bg, .card, .t, .line, ...) carries its own light and dark colours
-// for GitHub. Here its <style> is dropped and the site's CSS (.doc-figure in tokens.css) colours the same classes from
+// A diagram drawn with docs/img/_kit.svg's classes (.bg, .card, .t, .line, ...) carries its own light and dark colors
+// for GitHub. Here its <style> is dropped and the site's CSS (.doc-figure in tokens.css) colors the same classes from
 // the theme, so it follows the site's light/dark switch. Ids get a per-figure prefix (markers repeat across files).
 let figureCount = 0;
 function inlineSvgs(md, fromFile) {

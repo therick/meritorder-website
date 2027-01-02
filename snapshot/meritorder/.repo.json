@@ -1,5 +1,5 @@
 {
- "commit": "85da0ea47f75482acdcec57480b6bf32c76ea029",
+ "commit": "d6696176db3e0fcb1ee2fb39b90b17f50f3d6f04",
  "dirs": [
   ".github",
   ".github/ISSUE_TEMPLATE",
@@ -8,6 +8,7 @@
   "charts",
   "charts/meritorder",
   "charts/meritorder/dashboards",
+  "charts/meritorder/files",
   "charts/meritorder/templates",
   "config",
   "deploy",
@@ -15,6 +16,7 @@
   "deploy/aws/production",
   "deploy/aws/production/platform",
   "deploy/aws/production/platform/templates",
+  "deploy/azure",
   "design",
   "design/mockups",
   "docs",
