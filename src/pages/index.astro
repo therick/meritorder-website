@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Quickstart from '../components/Quickstart.astro';
 import PreProd from '../components/PreProd.astro';
+import source from '../generated/source.json';
 import { data, caching, sticky, compression, batch, gpu, pricesDate, std, dev, ov, month, devMonth, HUMAN, NAMES, NOTES, perFinished, finishedOf, simDate, fmt } from '../lib/numbers.js';
 
 const s = fmt.sig;
@@ -46,7 +47,7 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
 <section class="hero">
   <div class="wrap">
     <div class="hero-copy">
-      <span class="pill"><b>v0.1.1</b>Pre-production, open source under AGPL-3.0</span>
+      <span class="pill"><b>v{source.version}</b>Pre-production, open source under AGPL-3.0</span>
       <h1>The cheapest model that's <span>good enough</span>, for every request.</h1>
       <p class="sub">Merit Order is a self-hosted LLM gateway. Your tools keep their own API. For each request it picks the cheapest model and backend that meets the work's quality bar, and records what it cost.</p>
       <div class="ctas">
