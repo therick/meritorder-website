@@ -124,7 +124,7 @@ const steps = [
         <h3 style="margin-top:0">Sessions stay where their cache is</h3>
         <p>Moving a session means paying again for the whole context. An 80,000-token Claude Opus 5.5 session would cost {s(sticky.rebuild)} to rebuild on a cold backend, against {s(sticky.perTurn)} for a turn where it is. So a session moves only if the move saves at least 10% plus $0.01 over the rest of the session, and within a task it keeps its model outright.</p>
         <h3>Longer caches where pauses pay for them</h3>
-        <p>On the four Claude backends, the gateway asks for a 5-minute cache, and for an hour only where that is expected to be cheaper: long sessions in teams that pause. The hour costs {s(caching.hourPremiumPerTurn)} more per turn on a 100,000-token conversation. A person stepping away for 20 minutes then saves a full rewrite. The router counts each team's real share of such pauses when it compares routes. Claude Code sets its own markers, and those go as they are.</p>
+        <p>On the Claude backends, the gateway asks for a 5-minute cache, and for an hour only where that is expected to be cheaper: long sessions in teams that pause. The hour costs {s(caching.hourPremiumPerTurn)} more per turn on a 100,000-token conversation. A person stepping away for 20 minutes then saves a full rewrite. The router counts each team's real share of such pauses when it compares routes. Claude Code sets its own markers, and those go as they are.</p>
         <h3>Compression that keeps the cache valid</h3>
         <p>Turned on per team, the rules strip terminal codes, collapse repeated lines and cut tool output of 32,000 characters or more to its head and tail. They are deterministic, and the methods that use a model store each cut once, so every later turn sends the same bytes and the cache still hits.</p>
         <h3>A cheap model picks the lines that matter</h3>
@@ -168,7 +168,7 @@ const steps = [
             </figure>
             <div class="prose">
               <p>Every minute the controller asks what the traffic a model could serve costs at API prices. When that beats the replica's hourly price plus {Math.round(gpu.margin * 100)}% for 10 minutes straight, a replica starts. The shipped <code>gpu-qwen-coder</code> deployment, Qwen3 Coder Next on four H100s at {fmt.usd(gpu.hourly, 0)} an hour, starts above {fmt.usd(gpu.startsAbove, 2)} an hour of such work. It drains when demand stays below break-even for 10 minutes after at least 30 minutes of serving.</p>
-              <p>Honest about the bar: on 11 November 2026 spot prices, only level-1 work could pay for a GPU, for example gpt-oss-20b on one L4 from about 72,000 tokens a minute. Models → GPU break-even in the console shows this for your traffic.</p>
+              <p>Honest about the bar: on November 11, 2026 spot prices, only level-1 work could pay for a GPU, for example gpt-oss-20b on one L4 from about 72,000 tokens a minute. Models → GPU break-even in the console shows this for your traffic.</p>
             </div>
           </div>
         </div>

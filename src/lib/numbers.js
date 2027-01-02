@@ -11,7 +11,7 @@ const model = (n) => data.models.find((m) => m.name === n);
 const route = (n, b) => model(n).routes.find((r) => r.backend === b);
 const R = { pause: data.routing.pause_prior, turns: 3, newTokens: data.routing.est_new_tokens_per_turn, outputTokens: data.routing.est_output_tokens };
 
-export const pricesDate = new Date(data.prices_updated).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+export const pricesDate = new Date(data.prices_updated).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 // ---- Prompt caching, list-price arithmetic on Claude Sonnet (docs/feature-sheet.md).
 const son = model('claude-sonnet').routes.find((r) => r.backend === 'anthropic').price;
@@ -49,7 +49,7 @@ export const std = sim.scenarios.standard;
 export const dev = sim.scenarios['coding-only'];
 export const ov = (sc, k) => sc.strategies[k].overall;
 export const HUMAN = std.settings.human_cost;
-export const simDate = new Date(sim.generated).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+export const simDate = new Date(sim.generated).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 export const simCommit = sim.commit.slice(0, 7);
 export const month = dev.month;
 /** Model spend in the 10-developer month for one strategy, plus h dollars of someone's time per failed attempt. */

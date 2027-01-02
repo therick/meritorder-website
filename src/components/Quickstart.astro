@@ -24,17 +24,21 @@
 <span class="k">uv</span> run meritorder check   <span class="c"># which backends are live</span>
 <span class="k">uv</span> run meritorder serve   <span class="c"># http://localhost:8080</span>
 
-<span class="c"># in a second terminal</span>
+<span class="c"># in a second terminal, after: export MERITORDER_DEV_KEY=&lt;the key in .env&gt;</span>
 <span class="k">curl</span> localhost:8080/v1/chat/completions \
   -H <span class="s">"authorization: Bearer $MERITORDER_DEV_KEY"</span> \
   -H <span class="s">"content-type: application/json"</span> \
   -d <span class="s">{`'{"model": "auto", "messages": [{"role": "user", "content": "hello"}]}'`}</span></code></pre>
-<pre id="code-docker" role="tabpanel" aria-labelledby="tab-docker" tabindex="0" hidden><code><span class="k">cp</span> .env.example .env      <span class="c"># provider keys optional</span>
+<pre id="code-docker" role="tabpanel" aria-labelledby="tab-docker" tabindex="0" hidden><code><span class="k">git</span> clone https://github.com/therick/meritorder && <span class="k">cd</span> meritorder
+<span class="k">cp</span> .env.example .env      <span class="c"># provider keys optional</span>
 <span class="k">docker compose</span> up -d      <span class="c"># gateway, worker, Postgres, Redis</span>
 <span class="k">docker compose</span> exec gateway meritorder keys create \
   --user you@example.com --role admin
 
 <span class="c"># then open http://localhost:8080/ui/ and sign in with that key</span>
+<span class="c"># and put Claude Code on it</span>
+<span class="k">uv</span> tool install .
+<span class="k">meritorder</span> login
 <span class="k">meritorder</span> setup claude-code</code></pre>
   </div>
 </div>

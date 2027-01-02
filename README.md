@@ -65,9 +65,7 @@ gh api repos/therick/meritorder-website/dispatches -f event_type=docs-updated
 That call needs a token with write access to this repo's contents (a fine-grained token with Contents: read and
 write on `therick/meritorder-website`), in the main repo's workflow.
 
-Refreshing needs to read the main repo. Once `therick/meritorder` is public it just works. While it is private,
-add a read-only token as the `MERITORDER_REPO_TOKEN` secret (a fine-grained token with Contents: read on the main repo);
-without it, main builds use the committed snapshot and say so. Delete the secret once the repo is public.
+Refreshing reads the public main repo, and needs no token. If it can't be reached, builds use the committed snapshot and say so.
 
 ## Contributing
 

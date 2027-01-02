@@ -44,7 +44,7 @@ const mechanisms = [
   },
   {
     id: 'caching', title: 'Prompt caching', tag: 'list-price arithmetic',
-    does: 'Adds Claude\'s cache markers when the client set none, sets OpenAI\'s prompt_cache_key, and never changes the early part of the prompt. On the four Claude backends it asks for a 1-hour cache only where that is expected to be cheaper: long sessions in teams that pause.',
+    does: 'Adds Claude\'s cache markers when the client set none, sets OpenAI\'s prompt_cache_key, and never changes the early part of the prompt. On the Claude backends it asks for a 1-hour cache only where that is expected to be cheaper: long sessions in teams that pause.',
     money: `Cached tokens cost a tenth of the input price or less. On a 100,000-token conversation, the hour costs ${s(caching.hourPremiumPerTurn)} more per turn; after a 20-minute pause the next turn reads the prefix for ${s(caching.readAfterPause)} instead of writing it again for ${s(caching.writeAgain)}.`,
     not: 'When the harness already caches well. Claude Code sets its own markers, and caching a client set up itself isn\'t counted as a Merit Order saving. An agent that never pauses gains nothing from the hour, so it stays on the 5-minute cache.',
     measured: 'The "prompt caching" cause, only for caching the gateway added. Checked live: gateway-added Claude caching, turns 2 and later at a tenth of the price. Not yet checked against an Anthropic invoice.',
@@ -81,7 +81,7 @@ const mechanisms = [
     id: 'gpus', title: 'Your GPUs at break-even', tag: 'shipped configuration',
     does: `Starts a replica when the traffic it could serve would cost more than its hourly price plus ${Math.round(gpu.margin * 100)}% at API prices for 10 minutes, and drains it when demand falls below break-even. While it runs, the router prices it at ${Math.round(gpu.shadow_floor * 100)}% of the API price up to ${Math.round(gpu.shadow_knee * 100)}% load.`,
     money: `Steady load is cheaper on a GPU you already pay for. The shipped Qwen3 Coder Next deployment (four H100s, ${fmt.usd(gpu.hourly, 0)} an hour) starts above ${fmt.usd(gpu.startsAbove, 2)} an hour of such work.`,
-    not: 'Today, mostly. On 11 November 2026 spot prices only level-1 work could pay for a GPU, because cheap API models set a high bar. Real GPUs on a real cloud haven\'t been tested yet.',
+    not: 'Today, mostly. On November 11, 2026 spot prices only level-1 work could pay for a GPU, because cheap API models set a high bar. One replica has run on a real cloud; a full cycle hasn\'t been tested yet.',
     measured: 'The "self-hosting" cause; GPU time is compared with cloud bills by the deployment tag.',
   },
   {
@@ -155,7 +155,7 @@ const mechanisms = [
         <ul>
           <li>On coding-only work, cost per success spends less on models than the default ({fmt.usd(dC.cost_per_finished, 2)} against {fmt.usd(dE.cost_per_finished, 2)} per finished task) and the two are about even in total, counting failed attempts ({fmt.usd(perFinished(dC, HUMAN), 2)} and {fmt.usd(perFinished(dE, HUMAN), 2)}).</li>
           <li>On the standard mix the default spends more on models than cost per success ({fmt.usd(E.cost_per_finished, 2)} against {fmt.usd(CPS.cost_per_finished, 2)}); it wins by finishing more tasks ({fmt.pct1(E.success_rate)} against {fmt.pct1(CPS.success_rate)}), which only shows once failed attempts are counted.</li>
-          <li>On short chat it often picks a dearer model than it needs: fractions of a cent a task, but more than the threshold.</li>
+          <li>On chat it usually picks a dearer model than it needs, as the threshold does: fractions of a cent a task.</li>
           <li>Escalating inside a task (opt-in) finished {fmt.pct1(ov(std, 'auto-expected-cost-cascade').success_rate)} of tasks against {fmt.pct1(E.success_rate)}, but at {fmt.usd(ov(std, 'auto-expected-cost-cascade').total_per_finished_with_human, 2)} against {fmt.usd(E.total_per_finished_with_human, 2)} per finished task in total, counting failed attempts.</li>
           <li>The oracle needs {fmt.usd(ov(std, 'oracle').cost_per_finished, 2)} of model spend per finished task against the default's {fmt.usd(E.cost_per_finished, 2)}: routing that knew each task's difficulty in advance could still do much better.</li>
         </ul>
