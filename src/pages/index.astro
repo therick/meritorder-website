@@ -46,7 +46,7 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
 <section class="hero">
   <div class="wrap">
     <div class="hero-copy">
-      <span class="pill"><b>v0.0.1</b>Pre-production, open source under AGPL-3.0</span>
+      <span class="pill"><b>v0.1.1</b>Pre-production, open source under AGPL-3.0</span>
       <h1>The cheapest model that's <span>good enough</span>, for every request.</h1>
       <p class="sub">Merit Order is a self-hosted LLM gateway. Your tools keep their own API. For each request it picks the cheapest model and backend that meets the work's quality bar, and records what it cost.</p>
       <div class="ctas">
@@ -102,7 +102,7 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
 <section class="sec" id="saves" aria-labelledby="saves-h">
   <div class="wrap">
     <div class="sec-head">
-      <div class="titles"><p class="eyebrow">How it saves money</p><h2 id="saves-h">Six mechanisms, each with a worked example.</h2></div>
+      <div class="titles"><p class="eyebrow">How it saves money</p><h2 id="saves-h">Seven mechanisms, each with a worked example.</h2></div>
       <p class="lead">Routing's numbers come from the routing simulator; line picking's from a small live test; the others are list-price arithmetic or illustrations on the prices of {pricesDate}. Each says which. <a href="/savings/">Every mechanism in detail</a>.</p>
     </div>
     <div class="ledger">
@@ -282,13 +282,13 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
   <div class="wrap">
     <div class="sec-head">
       <div class="titles"><p class="eyebrow">Agents and their tools</p><h2 id="agents-h">The gateway sits between agents and what they touch.</h2></div>
-      <p class="lead">Agents read web pages, issues and tool results that other people wrote, and they work next to your keys. That is where prompt injection gets in and secrets get out. Each layer below is switched on per team and starts in shadow mode: it records what it would do before it does it. <a href="/docs/guides/security/#request-screening">The details</a>.</p>
+      <p class="lead">Agents read web pages, issues and tool results that other people wrote, and they work next to your keys. That is where prompt injection gets in and secrets get out. Each layer below is set per team or server, and most can record first and act later. <a href="/docs/guides/security/#request-screening">The details</a>.</p>
     </div>
     <div class="cols four">
       <div class="col"><h3>One door for tools</h3><p>MCP servers are registered once, with the organization's credential, and agents reach them at <code>/mcp/&lt;server&gt;</code>. Teams get their own server and tool lists and per-tool limits, and every call is logged. Agents sign in in the browser as the person, so nobody pastes a key. <a href="/docs/guides/security/#mcp-gateway">MCP gateway</a>.</p></div>
-      <div class="col"><h3>Changed tools held back</h3><p>A tool's description is an instruction the model reads. The gateway pins each one, and a server that quietly changes it has that tool hidden until an admin approves the new text.</p></div>
+      <div class="col"><h3>Changed tools held back</h3><p>A tool's description is an instruction the model reads. The gateway pins each one. Set to enforce, it hides a tool whose server quietly changed it until an admin approves the new text.</p></div>
       <div class="col"><h3>Untrusted content changes the route</h3><p>Once a session reads a web page, or a result from an MCP server marked untrusted (an issue tracker, say), its next turns go to the models that resist injection best. Risky tool calls in an answer, such as a download piped to a shell or a credential read, can be held back.</p></div>
-      <div class="col"><h3>Keys stay put</h3><p>Keys, tokens and passwords in prompts, tool arguments and tool results are redacted or blocked, even inside base64. Moderation runs alongside the model, and a sampled audit gives each team its rates.</p></div>
+      <div class="col"><h3>Keys stay put</h3><p>Keys, tokens and passwords in prompts, tool arguments and tool results are redacted or blocked, even inside base64. Moderation runs alongside the model or before it, and a sampled audit gives each team its rates.</p></div>
     </div>
   </div>
 </section>
@@ -300,7 +300,7 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
       <p class="lead">Merit Order is software you run, not a service you send prompts to.</p>
     </div>
     <div class="cols four">
-      <div class="col"><h3>Self-hosted</h3><p>Docker Compose or a Helm chart. Your keys, your network, your Postgres and Redis. Signed multi-arch images when a version is tagged.</p></div>
+      <div class="col"><h3>Self-hosted</h3><p>Docker Compose or a Helm chart. Your keys, your network, your Postgres and Redis. Signed multi-arch images on ghcr.io.</p></div>
       <div class="col"><h3>AGPL-3.0, every line</h3><p>Read, change and run all of it. If you change it and offer it to others over a network, you share your changes under the same license.</p></div>
       <div class="col"><h3>No content stored by default</h3><p>The ledger and session table hold metadata: hashes, timestamps, token counts, costs. The response cache, stored Responses and batch files are opt-in or explicit, and sealed.</p></div>
       <div class="col"><h3>Every decision recorded</h3><p>Each request keeps its routing reason, for example <code>coding: 32 tools; simple task wording (write (unit )?tests): level 2</code>, and the chances and costs it compared.</p></div>
@@ -312,7 +312,7 @@ const popTotal = Object.values(pop as Record<string, number>).reduce((t, v) => t
   <div class="wrap">
     <div class="sec-head">
       <div class="titles"><p class="eyebrow">For a company</p><h2 id="company-h">One set of rules, and a way to stop things.</h2></div>
-      <p class="lead">Ready for a pilot, not proven in production: nobody has run it company-wide yet, and it has had no outside security review. <a href="/docs/guides/enterprise-rollout/">The rollout guide</a> has eight steps, with what must work before each next one.</p>
+      <p class="lead">Ready for a pilot, not proven in production: nobody has run it company-wide yet, and it has had no outside security review. Set it up <a href="/docs/guides/setup-one-server/">on one server</a> or <a href="/docs/guides/setup-azure/">on Azure</a>, then follow <a href="/docs/guides/enterprise-rollout/">the rollout guide</a>. Your people get <a href="/docs/guides/help-page/">a help page</a> on your own gateway, as a link or a PDF.</p>
     </div>
     <div class="cols four">
       <div class="col"><h3>Sign-in, not keys</h3><p>People sign in with Entra, Google or another OIDC provider, and SCIM adds and removes them. On laptops, a helper IT can push gets a one-hour token, so nobody pastes a key. <a href="/docs/guides/access-and-budgets/#signing-in-with-entra">Sign-in</a>.</p></div>

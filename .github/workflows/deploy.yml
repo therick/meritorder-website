@@ -3,9 +3,8 @@
 #
 # The docs and the routing simulator's results come from the main repo (therick/meritorder). A copy is committed in
 # snapshot/, so every build works without access to it. On main (push, the daily run, a run by hand, or a
-# docs-updated dispatch from the main repo) the build first refreshes snapshot/ from the main repo when it can read it:
-# once it is public, or with a read-only token in the MERITORDER_REPO_TOKEN secret while it is private. The main repo
-# triggers a rebuild with:
+# docs-updated dispatch from the main repo) the build first refreshes snapshot/ from the main repo when it can read it.
+# The main repo triggers a rebuild with:
 #   gh api repos/therick/meritorder-website/dispatches -f event_type=docs-updated
 name: Build and deploy
 
