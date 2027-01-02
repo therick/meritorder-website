@@ -1,5 +1,5 @@
 {
- "commit": "d6696176db3e0fcb1ee2fb39b90b17f50f3d6f04",
+ "commit": "cab5ef68dc9cb5836cbc03f2e1b5db5e0861b403",
  "dirs": [
   ".github",
   ".github/ISSUE_TEMPLATE",
@@ -122,6 +122,7 @@
   "src/meritorder/evals/suites/frontier/general/g5-lipogram-notice",
   "src/meritorder/evals/suites/frontier/general/g5-street-grid",
   "src/meritorder/formats",
+  "src/meritorder/help",
   "src/meritorder/stored",
   "tests",
   "tests/clickhouse-cluster",
